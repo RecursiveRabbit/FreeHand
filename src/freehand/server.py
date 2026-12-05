@@ -234,7 +234,9 @@ class Hub:
 
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd.resolve()
-        self.token = secrets.token_urlsafe(24)
+        # HOUSE: an operator may pin the token (FREEHAND_WEB_TOKEN), so a restart does not
+        # invalidate every browser cookie. Unset, the shipped behaviour is unchanged.
+        self.token = (os.environ.get("FREEHAND_WEB_TOKEN") or "").strip() or secrets.token_urlsafe(24)
         self.controllers: dict[str, Controller] = {}
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
@@ -802,7 +804,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/" and "token" in query:      # the address `freehand web` opened: keep the token, drop it
             ok = hmac.compare_digest(query["token"].encode(), self.hub.token.encode())
             ok = ok and f"http://{self.headers.get('Host', '')}" in self.own_origin()
-            cookie = f"{self.cookie()}={self.hub.token}; HttpOnly; SameSite=Strict; Path=/"
+            # HOUSE: a session cookie is discarded when a phone browser reclaims a backgrounded
+            # tab, which reads to the person as being logged out for no reason. Thirty days.
+            cookie = (f"{self.cookie()}={self.hub.token}; HttpOnly; SameSite=Strict; Path=/; "
+                      f"Max-Age=2592000")
             self.reply(303 if ok else 403, b"" if ok else b"This link is not valid for the running server.\n",
                        "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": cookie} if ok else None)
             return

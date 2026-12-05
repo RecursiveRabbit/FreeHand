@@ -11,6 +11,13 @@ set -eu
 
 # The provider key arrives as a file, never as container configuration: a 0400 file mounted by
 # podman's secret driver. It is read once into the environment FreeHand's api_key_env names.
+# A pinned sign-in token, so a restart does not invalidate every browser cookie. Absent, the
+# shipped behaviour stands: FreeHand mints a fresh one per start.
+if [ -f /run/secrets/freehand-web-token ]; then
+  FREEHAND_WEB_TOKEN="$(cat /run/secrets/freehand-web-token)"
+  export FREEHAND_WEB_TOKEN
+fi
+
 if [ -f /run/secrets/freehand-deepseek ]; then
   DEEPSEEK_API_KEY="$(cat /run/secrets/freehand-deepseek)"
   export DEEPSEEK_API_KEY

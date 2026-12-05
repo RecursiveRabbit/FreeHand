@@ -6,7 +6,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house2" \
+      org.opencontainers.image.version="0.1.2-house4" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -28,14 +28,19 @@ RUN echo "${FREEHAND_WHEEL_SHA256}  /tmp/freehand_ai-0.1.2-py3-none-any.whl" | s
 # not get. The caveat is documented only in the human settings help (agent.py:243). One
 # descriptive sentence, in FreeHand's own voice, no rule and no workflow. Applied as a real
 # patch so it FAILS LOUDLY if the pinned 0.1.2 file is not what we reviewed.
-COPY patches/freehand-0.1.2-tool-order.patch /tmp/house.patch
+COPY patches/ /tmp/house-patches/
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
-    patch -p1 -t --dry-run -d "$TOP" < /tmp/house.patch; \
-    patch -p1 -t -d "$TOP" < /tmp/house.patch; \
-    rm -f /tmp/house.patch; \
-    grep -q 'run one after another, in order' "$SITE/prompt.md"
+    for p in /tmp/house-patches/*.patch; do \
+      echo "HOUSE patch: $p"; \
+      patch -p1 -t --dry-run -d "$TOP" < "$p"; \
+      patch -p1 -t -d "$TOP" < "$p"; \
+    done; \
+    rm -rf /tmp/house-patches; \
+    grep -q 'run one after another, in order' "$SITE/prompt.md"; \
+    grep -q 'FREEHAND_WEB_TOKEN' "$SITE/server.py"; \
+    grep -q 'Max-Age=2592000' "$SITE/server.py"
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
