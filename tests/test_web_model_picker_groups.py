@@ -221,7 +221,26 @@ def test_a_shared_model_is_marked_current_only_in_the_default_list(client, chrom
     page.eval("loadOverview(); newConversation()")
     page.wait_for("!view.session && Boolean(view.overview)")
     assert mp.picker(page) == ["shared", *DEEPSEEK]
-    assert page.eval("document.querySelector('.model-heading').textContent") == "Favorites"
+    page.wait_for("document.querySelector('.model-heading').textContent === 'B · Default'")
+    clean(page)
+
+
+def test_every_connection_lists_its_own_favorites_then_recent_models_first(client, chrome_page, monkeypatch):
+    # the default list is one more group: named for its connection, ordered like the others, and with no
+    # Favorites/Recent headings that would read as every connection's
+    page = chrome_page
+    a, b, c = services(client, monkeypatch)
+    start(page, client, wb.create(client))
+    page.eval(f"keepModelList('favorites', {json.dumps(b)}, ['shared']);"
+              f"keepModelList('recent', {json.dumps(b)}, [{json.dumps(DEEPSEEK[1])}]);"
+              f"keepModelList('favorites', {json.dumps(a)}, []); keepModelList('recent', {json.dumps(a)}, [])")
+    new_page(page)
+    open_picker(page, 3)
+    page.wait_for("document.querySelectorAll('.model-groups button').length === 6")
+    got = {g["name"]: g["rows"] for g in groups(page)}
+    assert got["B"] == ["shared", DEEPSEEK[1], DEEPSEEK[0]]
+    assert got["C"] == [*GEMINI, "shared"]
+    assert page.eval(mp.HEADINGS) == ["A · Default"]
     clean(page)
 
 
@@ -467,7 +486,7 @@ def test_the_grouped_panel_in_chinese_shows_no_untranslated_chrome(client, chrom
     assert page.eval("document.querySelector('.pop.models input').placeholder") == "搜索模型"
     assert page.eval("document.querySelector('.model-list').getAttribute('aria-label')") == "模型"
     assert page.eval("document.querySelector('.model-groups').getAttribute('aria-label')") == "其他连接的模型"
-    assert page.eval("document.querySelector('.model-heading').textContent") == "全部模型"
+    page.wait_for("document.querySelector('.model-heading').textContent === 'A · 默认'")
     choose_group(page, b, DEEPSEEK[1])
     page.wait_for("[...document.querySelectorAll('.toast')].some((t) => "
                   f"t.textContent.includes('新会话将使用 B 的 {DEEPSEEK[1]}'))")

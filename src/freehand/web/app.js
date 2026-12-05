@@ -4385,6 +4385,7 @@ function pickModelAndEffort() {
   groups.id = "model-groups";
   let shown = [], at = -1, lastQuery = null, seq = 0;
   let groupOrder = [];                                // the other saved connections, in the overview's order
+  let mainName = "";                                  // the default connection's name, once groups are shown
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
@@ -4399,6 +4400,12 @@ function pickModelAndEffort() {
     at = shown.findIndex((row) => row.name === name && row.connection === connection);
     mark();
     search.focus();
+  };
+  // A connection's models with its favorites first, then the ones it used last, then the rest in listed order.
+  const ordered = (connection, available) => {
+    const favorites = [...starredOn(connection)].filter((name) => available.has(name));
+    const recent = modelList("recent", connection?.id ?? pickerConnection()).filter((name) => available.has(name));
+    return [...new Set([...favorites, ...recent, ...available])];
   };
   const mark = () => {
     const buttons = [...list.querySelectorAll("button"), ...groups.querySelectorAll("button")];
@@ -4460,17 +4467,23 @@ function pickModelAndEffort() {
     if (view.models && !view.models.length && now) available.add(now);
     const favorites = starredOn(null);
     const recent = modelList("recent").filter((name) => available.has(name));
-    const starred = [...favorites].filter((name) => available.has(name));
+    // With other connections' groups below, this list is one more group: named for its connection and ordered
+    // like the others, as Favorites/Recent/All models headings would read as every connection's.
+    const grouped = groupOrder.length > 0;
+    if (grouped) {
+      const heading = el("h3", "model-heading");
+      heading.append(mainName, " · ", el("span", "", "Default"));
+      list.append(heading);
+    }
     if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
-    shown = [...new Set([...starred, ...recent, ...available])].filter(matches)
-      .map((name) => ({ name, connection: null }));
+    shown = ordered(null, available).filter(matches).map((name) => ({ name, connection: null }));
     if (typed && !shown.length) shown.push({ name: typed, connection: null });
     // A deliberate custom ID, never an advertised service model, still applies to the default connection.
     let section = "";
     shown.forEach((row, i) => {
       const name = row.name, listed = available.has(name);
       const group = listed && favorites.has(name) ? "Favorites" : recent.includes(name) ? "Recent" : "All models";
-      if (group !== section) { list.append(el("h3", "model-heading", group)); section = group; }
+      if (!grouped && group !== section) { list.append(el("h3", "model-heading", group)); section = group; }
       list.append(modelRow(name, listed, null, i));
     });
     if (view.models && !view.models.length && !typed) {
@@ -4497,7 +4510,7 @@ function pickModelAndEffort() {
       } else {
         const listed = new Set(data.models);
         if (!listed.size && data.current) listed.add(data.current);
-        group.append(...[...listed].filter(matches).map((name) => {
+        group.append(...ordered(connection, listed).filter(matches).map((name) => {
           const index = shown.length;
           shown.push({ name, connection });
           return modelRow(name, listed.has(name), connection, index);
@@ -4626,6 +4639,7 @@ function pickModelAndEffort() {
       // "current" profile included); only the active one is already the default list above.
       const others = (overview.items || []).filter((item) => item.id !== overview.active);
       if (!others.length) return;                     // one connection: the panel is exactly as before
+      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || "";
       groupOrder = others;
       others.forEach((connection) => {
         // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists

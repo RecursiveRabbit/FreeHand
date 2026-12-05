@@ -113,7 +113,8 @@ def test_recent_and_favorites_are_kept_per_connection(client, chrome_page, monke
     page.wait_for("!view.session && Boolean(view.overview)")
     assert page.eval("view.overview.connection") == b
     assert picker(page) == [DEEPSEEK[1], DEEPSEEK[0], "shared"]
-    assert page.eval(HEADINGS) == ["Favorites", "All models"]
+    # with A's group below, B's list is named for B instead of Favorites/All models headings
+    page.wait_for(f"{HEADINGS}.join() === 'B · Default'")
 
 
 def test_lists_kept_before_show_on_each_connection_until_it_has_its_own(client, chrome_page, monkeypatch):
