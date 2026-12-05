@@ -167,7 +167,7 @@ def test_clicking_a_groups_row_activates_that_connection_for_the_first_message(c
     assert cfg["connection_id"] == b and cfg["api_base"] == B_BASE and cfg["model"] == DEEPSEEK[1]
     assert cfg["provider"] == "openai-chat" and cfg["reasoning_effort"] == "high"
     assert page.eval("view.state.model_calls") == 0
-    assert page.eval(f"recall('freehand.recentModels', []).includes({json.dumps(DEEPSEEK[1])})")
+    assert page.eval(f"modelList('recent', {json.dumps(b)}).includes({json.dumps(DEEPSEEK[1])})")
     clean(page)
 
 
@@ -208,11 +208,14 @@ def test_a_shared_model_is_marked_current_only_in_the_default_list(client, chrom
     assert page.eval("document.querySelector('.pop.models button.current').title") == CLAUDE
     assert page.eval("[...document.querySelectorAll('.model-groups button')].every((b) => "
                      "!b.classList.contains('current') && b.getAttribute('aria-selected') === 'false')")
-    # a star in a group feeds the same name-keyed favorites: once that connection is the default they show up
+    # a star in B's group is B's own: the default list's namesake is not starred, and once B is the default its
+    # favorites show up
     page.eval(f"[...document.querySelectorAll('.model-groups button')]"
               f".find((b) => b.dataset.connection === {json.dumps(b)} && b.title === 'shared')"
               ".querySelector('.star').click()")
-    assert page.eval("recall('freehand.favoriteModels', [])") == ["shared"]
+    assert page.eval(f"modelList('favorites', {json.dumps(b)})") == ["shared"]
+    assert page.eval(f"modelList('favorites', {json.dumps(a)})") == []
+    assert page.eval("document.querySelector('.model-list button[title=\"shared\"] .star.on')") is None
     page.eval("closeMenus()")
     assert connections.post(client, operation="activate", id=b)[0] == 200
     page.eval("loadOverview(); newConversation()")
@@ -429,13 +432,14 @@ def test_a_star_click_in_a_group_rehighlights_that_groups_row(client, chrome_pag
     page.eval(f"[...document.querySelectorAll('.model-groups button')]"
               f".find((b) => b.dataset.connection === {json.dumps(c)} && b.title === 'shared')"
               ".querySelector('.star').click()")
-    assert page.eval("recall('freehand.favoriteModels', [])") == ["shared"]
+    assert page.eval(f"modelList('favorites', {json.dumps(c)})") == ["shared"]
     assert page.eval("document.querySelector('.model-groups button.on')?.title") == "shared"
     assert page.eval("document.querySelector('.model-groups button.on')?.dataset.connection") == c
     assert page.eval("document.querySelectorAll('.model-list button.on').length") == 0
-    # and starring the default list's own namesake row re-highlights that one
-    page.eval("document.querySelector('.model-list button').querySelector('.star').click()")
-    assert page.eval("recall('freehand.favoriteModels', [])") == []
+    # and starring the default list's own namesake row (A's, apart from C's) re-highlights that one
+    page.eval("document.querySelector('.model-list button[title=\"shared\"]').querySelector('.star').click()")
+    assert page.eval(f"modelList('favorites', {json.dumps(a)})") == ["shared"]
+    assert page.eval(f"modelList('favorites', {json.dumps(c)})") == ["shared"]
     assert page.eval("document.querySelector('.model-list button.on')?.title") == "shared"
     assert page.eval("document.querySelectorAll('.model-groups button.on').length") == 0
     clean(page)
