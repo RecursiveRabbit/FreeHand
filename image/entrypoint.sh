@@ -28,5 +28,13 @@ if [ ! -f "$FREEHAND_HOME/config.json" ]; then
   cp /opt/freehand/config.seed.json "$FREEHAND_HOME/config.json"
 fi
 
+# A command given to `podman run` is run instead of the web server -- after the secrets and the
+# pinned token are in the environment, which is what a debugging run wants. Without this the
+# argument was silently ignored, the web server started anyway, and `--rm` never fired: two
+# runaway containers in one evening, found by @dova.
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
+
 socat "TCP-LISTEN:${FREEHAND_RELAY_PORT},fork,reuseaddr,bind=0.0.0.0" "TCP:127.0.0.1:${FREEHAND_WEB_PORT}" &
 exec freehand web --no-open --port "$FREEHAND_WEB_PORT"
