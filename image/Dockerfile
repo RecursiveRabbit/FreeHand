@@ -80,7 +80,7 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
 ARG BRIDGE_SHA256=5763acdb997e0474bc6c2310014309091cbcefdc7ce9a76b2d5a602d363e5de8
-ARG LISTEN_SHA256=df8aa3b7412411c088b36b18a9506e79d416c47c95e282fc5d4a5b813121bc12
+ARG LISTEN_SHA256=b7868fa1a37d8d9baf412c5ba223eeed83db4d62a44bf6fdb8900df6b3104805
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen

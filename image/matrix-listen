@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # #106: the twin's inbox, as one process tree inside the pod.
 #
 #   matrix-commander's own receive stream  ->  freehand-matrix-bridge  ->  FreeHand's own
@@ -6,17 +6,26 @@
 #
 # Nothing else runs here: no poll, no queue, no relay, and no fallback.
 #
-# Measured 2026-12-06, and it is not what I first wrote here: when the homeserver is
-# unreachable the CLI does NOT exit. It logs `E166: Error during listening. Continuing
-# despite error.` and keeps retrying; the process lives while the link is dead. So the log
-# is the only place a dead inbox shows up, and a supervisor watching the process will see a
-# healthy one. The error is loud, which is what #106 asks for; the liveness is not the
-# signal, and nothing here pretends otherwise.
+# Two measured facts decide the shape of this file.
 #
-# The credentials file and the store live in the pod's own volume. The one-time login is
-# NOT automated here: whether that is a password or a token is the #105 contract's answer,
-# and a login guessed wrong once leaves a device and a token nobody meant to create.
-set -eu
+# 1. WHEN THE HOMESERVER GOES AWAY THE CLI DOES NOT KEEP RETRYING. Measured 2026-12-06 at 17:01
+#    (a service restart) and against a dead port: it logs `E166: Error during listening.
+#    Continuing despite error.` ONCE, prints `1 error and 0 warnings occurred`, and exits. Its own
+#    sentence describes a control flow it does not have. So the inbox dies on a service restart,
+#    and something has to be able to see that.
+#
+# 2. A PIPE'S EXIT STATUS IS THE LAST COMMAND'S, so `cli | bridge` exits with the BRIDGE's status.
+#    Measured: with the CLI dead the bridge saw EOF, returned 0, and the container exited 0 —
+#    success reported for a dead inbox. `pipefail` is why this file is bash and not sh.
+#
+# Together they mean: if this script is the pod's main process, a dead inbox is a dead pod with a
+# non-zero code, which is what a supervisor can act on. If it is started as a detached `podman
+# exec` instead, nothing restarts it and the pod stays up and deaf.
+#
+# The credentials file and the store live in the pod's own volume. The one-time login is NOT
+# automated here: whether that is a password or a token is the #105 contract's answer, and a login
+# guessed wrong once leaves a device and a token nobody meant to create.
+set -euo pipefail
 
 : "${FREEHAND_HOME:=/freehand-home}"
 CRED="$FREEHAND_HOME/matrix/credentials.json"
