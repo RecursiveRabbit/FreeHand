@@ -1,26 +1,29 @@
 #!/bin/bash
-# #106: the twin's inbox, as one process tree inside the pod.
+# #106: the twin's pod, as one process tree.
 #
-#   matrix-commander's own receive stream  ->  freehand-matrix-bridge  ->  FreeHand's own
-#   (--listen FOREVER --output JSON)           (one turn per event)        /api/sessions/<id>/message
+#   freehand web                     the resident's harness, on 127.0.0.1 as shipped
+#   matrix-commander --listen  --->  freehand-matrix-bridge  --->  the same server's
+#   (the CLI's own receive stream)    (one turn per event)          /api/sessions/<id>/message
 #
-# Nothing else runs here: no poll, no queue, no relay, and no fallback.
+# This is the pod's ENTRY POINT for a Matrix twin: the image's own entrypoint runs it instead of
+# the web server when the sheet names a command, and it starts the web server itself. Nothing
+# else runs: no poll, no queue, no relay, no supervisor, and no fallback.
 #
-# Two measured facts decide the shape of this file.
+# Three measured facts decide the shape of this file.
 #
 # 1. WHEN THE HOMESERVER GOES AWAY THE CLI DOES NOT KEEP RETRYING. Measured 2026-12-06 at 17:01
 #    (a service restart) and against a dead port: it logs `E166: Error during listening.
 #    Continuing despite error.` ONCE, prints `1 error and 0 warnings occurred`, and exits. Its own
-#    sentence describes a control flow it does not have. So the inbox dies on a service restart,
-#    and something has to be able to see that.
+#    sentence describes a control flow it does not have.
 #
 # 2. A PIPE'S EXIT STATUS IS THE LAST COMMAND'S, so `cli | bridge` exits with the BRIDGE's status.
 #    Measured: with the CLI dead the bridge saw EOF, returned 0, and the container exited 0 —
 #    success reported for a dead inbox. `pipefail` is why this file is bash and not sh.
 #
-# Together they mean: if this script is the pod's main process, a dead inbox is a dead pod with a
-# non-zero code, which is what a supervisor can act on. If it is started as a detached `podman
-# exec` instead, nothing restarts it and the pod stays up and deaf.
+# 3. SO THE PIPELINE IS THE POD'S MAIN PROCESS. A dead inbox is a dead pod with a non-zero code,
+#    which is what a supervisor can act on. The web server is a child: if IT dies, the inbox is
+#    still up and its next event prints `bridge: …: could not reach FreeHand`, which is loud in
+#    the log rather than silent. Two failures, two signals, neither of them a healthy pid.
 #
 # The credentials file and the store live in the pod's own volume. The one-time login is NOT
 # automated here: whether that is a password or a token is the #105 contract's answer, and a login
@@ -28,6 +31,7 @@
 set -euo pipefail
 
 : "${FREEHAND_HOME:=/freehand-home}"
+: "${FREEHAND_WEB_PORT:=8123}"
 CRED="$FREEHAND_HOME/matrix/credentials.json"
 STORE="$FREEHAND_HOME/matrix/store"
 
@@ -38,6 +42,9 @@ if [ ! -f "$CRED" ]; then
   echo "matrix-listen: create it with the one-time login the #105 contract names, then start this again" >&2
   exit 3
 fi
+
+# The harness, exactly as the image's entrypoint starts it: loopback, no browser, its own token.
+freehand web --no-open --port "$FREEHAND_WEB_PORT" >&2 &
 
 # stderr stays on the pod's own stderr (the log); only stdout is the event stream the bridge reads.
 matrix-commander --credentials "$CRED" --store "$STORE" --listen FOREVER --output JSON \
