@@ -936,6 +936,15 @@ class Chat:
         if cfg.get("max_output_tokens"):
             key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
             body[key] = int(cfg["max_output_tokens"])
+        # HOUSE (bomu, #109): `parallel_tool_calls` is a real setting with a default, and the
+        # Responses and Anthropic providers honour it -- this one never read it at all, so an
+        # operator could turn it off and nothing changed. Only the OPT-OUT is sent, on purpose:
+        # the default path stays byte-identical for every gateway on this class, and the only
+        # direction the setting has a meaning in is "false", because execution here is serial
+        # either way (house patch 1 tells the model so). DeepSeek accepts the field -- measured
+        # 2026-12-06: HTTP 200 with it absent, true, and false. `request_extra` below still wins.
+        if cfg.get("parallel_tool_calls") is False:
+            body["parallel_tool_calls"] = False
         body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug))
         body.update(cfg.get("request_extra") or {})            # explicit user fields always win
         return body

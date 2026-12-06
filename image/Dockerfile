@@ -12,7 +12,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house7" \
+      org.opencontainers.image.version="0.1.2-house8" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -47,7 +47,8 @@ RUN set -eu; \
     grep -q 'run one after another, in order' "$SITE/prompt.md"; \
     grep -q 'FREEHAND_WEB_TOKEN' "$SITE/server.py"; \
     grep -q 'Max-Age=2592000' "$SITE/server.py"; \
-    grep -q 'if role == "tool" else it' "$SITE/runtime/providers.py"
+    grep -q 'if role == "tool" else it' "$SITE/runtime/providers.py"; \
+    grep -q 'parallel_tool_calls") is False' "$SITE/runtime/providers.py"
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
