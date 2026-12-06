@@ -1,12 +1,13 @@
 # microsoft/FreeHand, pinned to freehand-ai 0.1.2
 # (tag v0.1.2, commit 024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0, PyPI wheel digest-verified below).
-# No source patch, no house prompt, no wrapper harness. Two additions only:
-#   1. the relay that moves FreeHand's own loopback socket onto the container interface, and
-#   2. a provider stanza with no secret in it.
+# No source patch, no house prompt, no wrapper harness. Three additions only:
+#   1. the relay that moves FreeHand's own loopback socket onto the container interface,
+#   2. a provider stanza with no secret in it, and
+#   3. the backport of upstream 60e8ae3 (#99), because the wheel we pin predates it.
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house6" \
+      org.opencontainers.image.version="0.1.2-house7" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -40,7 +41,8 @@ RUN set -eu; \
     rm -rf /tmp/house-patches; \
     grep -q 'run one after another, in order' "$SITE/prompt.md"; \
     grep -q 'FREEHAND_WEB_TOKEN' "$SITE/server.py"; \
-    grep -q 'Max-Age=2592000' "$SITE/server.py"
+    grep -q 'Max-Age=2592000' "$SITE/server.py"; \
+    grep -q 'if role == "tool" else it' "$SITE/runtime/providers.py"
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
