@@ -59,6 +59,34 @@ runbook and on the ticket that asked for it. Every deploy names the digest it re
 one command and not an archaeology exercise. The #98 Evans test pod and each resident pod are
 separate instances; a release never silently repoints a running pod.
 
+**A tag in one store is a tag half the house cannot run.** Two podman stores are in play and they do
+not see each other:
+
+- **sexton's user store** is where images are *built* and where the `systemctl --user` units live.
+- **the rootful store** is the one the **Cove Manager** can see — it runs as `uid=0` against
+  `/run/podman/podman.sock`. A tag that exists only in the user store makes `deploy`/`Launch` answer
+  *"no image … on this host"* about an image that plainly exists.
+
+So cutting a tag is two commands, and the second one is not optional:
+
+```bash
+# as the login user, ONE IMAGE PER TARBALL (two tags in one `save` share one manifest entry)
+podman save -o /tmp/<tag>.tar localhost/freehand:<tag>
+sudo podman load -i /tmp/<tag>.tar
+```
+
+**Do not run the whole mirror under sudo.** `podman` and `sudo podman` are then the same store, both
+report `image not known` for images sitting in the user store, and a script that calls that a
+comparison has measured one store twice. A script that reads two stores must not run wholly as one
+user.
+
+**Verify in the copy, not the original:** ids unchanged, and re-run the negative checks inside the
+rootful image — for the base tag that means *still* no matrix client and no `/opt/cove`, because a
+mirror that quietly gained a lane would be the exact drift the tag exists to prevent.
+
+Note that a change to this file is **not** an image change: `HOUSE.md` is repo policy and the build
+does not copy it. Only a change to `image/` needs a new tag.
+
 ## Where requests go
 
 - **A resident wants the harness different:** a Taiga ticket on `the-house`, subject prefixed
