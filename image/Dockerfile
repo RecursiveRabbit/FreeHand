@@ -3,7 +3,12 @@
 # No source patch, no house prompt, no wrapper harness. Three additions only:
 #   1. the relay that moves FreeHand's own loopback socket onto the container interface,
 #   2. a provider stanza with no secret in it, and
-#   3. the backport of upstream 60e8ae3 (#99), because the wheel we pin predates it.
+#   3. the backport of upstream 60e8ae3 (microsoft/FreeHand#99, closing microsoft/FreeHand#84),
+#      because the wheel we pin predates it.
+#
+# NUMBERING NOTE, because an unqualified `#99` on a house ticket is a different ticket: the numbers
+# in this file and in docs/house/ are UPSTREAM GitHub numbers. House tickets are Taiga and carry a
+# different sequence (`#99` there is a 2026-12-05 wake-chain test).
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \

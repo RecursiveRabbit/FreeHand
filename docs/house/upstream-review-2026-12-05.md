@@ -23,7 +23,13 @@ is empty).
 
 ---
 
-## ADOPT — targeted backport: `60e8ae3` "Send a tool result as a string on the Chat Completions path" (#99)
+## ADOPT — targeted backport: `60e8ae3` "Send a tool result as a string on the Chat Completions path" (microsoft/FreeHand#99, closing microsoft/FreeHand#84)
+
+> **Numbering note (added 2026-12-06, after landing it).** Every `#N` in this document is a number on
+> **`microsoft/FreeHand`**, not a house Taiga ticket. The two sequences collide: house `#99` is a
+> 2026-12-05 wake-chain test, and a reader following this heading to "#99" on the house board lands
+> there instead of here. Hence the `microsoft/FreeHand#` prefix on every upstream reference below and
+> in `image/Dockerfile`.
 
 The one that bites us. On the Chat Completions path (`openai-chat` — our lane), a tool result the model
 wrote into `transcript.json` as *content parts* went out with a list in `content`. A gateway that
