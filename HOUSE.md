@@ -71,6 +71,44 @@ separate instances; a release never silently repoints a running pod.
   provenance noted. House-specific identity, Eastern-time presentation, resident home, Valley/Taiga
   integration and UI shape stay here.
 
+## The Matrix lane: contracts we pin, and why
+
+Added 2026-12-06 with the `-matrix` image tag (#100 / #106). These are maintainer calls, not
+preferences, and each one has a measurement or a source reading behind it. They live here because a
+contract that only exists in a ticket is a contract the next person will renegotiate by accident.
+
+**Room version 11. This is a rule for this image, not a workaround.** Synapse defaults to room
+version 12, whose room ids carry no `:server` part; `matrix-commander` appends the server name when
+an id has none, so at v12 **every room-scoped call aims at an id that has never existed.** The
+failure is disguised: send returns `E151: Message send failed. Sorry.` over the real cause,
+`No such room with id !…:cove.house`, and `/messages` answers `M_FORBIDDEN … not in room` about a
+room `joined_rooms` lists. We do not get to change the pinned client, so the room version is part of
+what we pin. **Rooms are created over HTTP or by the Manager with `"room_version": "11"`; the CLI
+sends and receives.** `--room-create` has no version flag, which means a resident that creates its
+own room with the CLI creates one it cannot speak in — say that to the resident, in those words.
+
+**One `--listen` process per store directory.** Two long-lived readers plus one short-lived sender
+on one store survived a minute with no error and the message on the server (measured 2026-12-06).
+That is evidence of survival, not of safety: a quiet failure that appears an hour later would not
+have shown. A resident shelling out to send is the one writer that has been measured to coexist with
+the listener; a second listener has not been earned and must not be started.
+
+**The store must exist and must have synced.** A send against a fresh `--store` path fails
+`E154: Store directory was not found`. The credentials file alone is not enough — the client needs
+its own room list.
+
+**Liveness is not the signal, and the log line is.** `matrix-commander` does not exit when the
+homeserver is unreachable; it logs `E166: Error during listening. Continuing despite error.` and
+retries forever, so a supervisor watching the process sees a healthy inbox while the link is dead.
+The four lines that mean something, in one stream: the inbox reached FreeHand's own door · the
+self-message guard is armed · `E166` repeating (link dead, process not) · `could not reach FreeHand`
+(the plane is up and the pod's own web door died under a live link).
+
+**Never read the pid file.** The client writes `/root/.run/matrix-commander.<uuid>.pid` per run, and
+those files go stale while their pids get reused — a health check built on them reported seven
+"alive" listeners that were unrelated processes wearing dead numbers. Match `/proc/<pid>/cmdline`
+against the command instead, and treat the pid file as a hint at most.
+
 ## What we do not do
 
 No house workflow prompt, no supervisor, no automatic summariser, no fixed-threshold compaction, no

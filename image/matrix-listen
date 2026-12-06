@@ -1,0 +1,35 @@
+#!/bin/sh
+# #106: the twin's inbox, as one process tree inside the pod.
+#
+#   matrix-commander's own receive stream  ->  freehand-matrix-bridge  ->  FreeHand's own
+#   (--listen FOREVER --output JSON)           (one turn per event)        /api/sessions/<id>/message
+#
+# Nothing else runs here: no poll, no queue, no relay, and no fallback.
+#
+# Measured 2026-12-06, and it is not what I first wrote here: when the homeserver is
+# unreachable the CLI does NOT exit. It logs `E166: Error during listening. Continuing
+# despite error.` and keeps retrying; the process lives while the link is dead. So the log
+# is the only place a dead inbox shows up, and a supervisor watching the process will see a
+# healthy one. The error is loud, which is what #106 asks for; the liveness is not the
+# signal, and nothing here pretends otherwise.
+#
+# The credentials file and the store live in the pod's own volume. The one-time login is
+# NOT automated here: whether that is a password or a token is the #105 contract's answer,
+# and a login guessed wrong once leaves a device and a token nobody meant to create.
+set -eu
+
+: "${FREEHAND_HOME:=/freehand-home}"
+CRED="$FREEHAND_HOME/matrix/credentials.json"
+STORE="$FREEHAND_HOME/matrix/store"
+
+mkdir -p "$(dirname "$CRED")" "$STORE"
+
+if [ ! -f "$CRED" ]; then
+  echo "matrix-listen: no credentials at $CRED" >&2
+  echo "matrix-listen: create it with the one-time login the #105 contract names, then start this again" >&2
+  exit 3
+fi
+
+# stderr stays on the pod's own stderr (the log); only stdout is the event stream the bridge reads.
+matrix-commander --credentials "$CRED" --store "$STORE" --listen FOREVER --output JSON \
+  | python3 /opt/cove/freehand-matrix-bridge.py

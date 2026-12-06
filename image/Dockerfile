@@ -6,7 +6,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house4" \
+      org.opencontainers.image.version="0.1.2-house6" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -51,3 +51,46 @@ RUN chmod 0755 /usr/local/bin/freehand-entrypoint
 
 WORKDIR /work
 ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
+
+# --------------------------------------------------------------------------------------------------
+# OPTIONAL LANE: the Matrix client and its inbox (HOUSE, 2026-12-06; #100 and #106).
+#
+# This is a SECOND TAG FROM THIS FILE, not a second Dockerfile: `--build-arg MATRIX=1` produces
+# `0.1.2-house6-matrix`, and the default build stays the image every resident runs. A second
+# Dockerfile would be a second thing to keep in step, and a derived image drifts where nobody is
+# looking — the first attempt at this already ended up in a different podman store from the base.
+#
+# Why these two files live in `image/` and NOT under `patches/`: a patch is a real diff against an
+# upstream file and fails loudly when that file changes. These two ADD something upstream has never
+# had, so a diff against an absent file would be decorative. The discipline is kept by pinning
+# their sha256 instead: change either byte and the build stops here.
+#
+# `libmagic1` is the only package matrix-commander needs (it imports `magic` at startup, before any
+# feature is used). `dbus` is NOT installed on purpose: it is needed only by the client's D-Bus
+# desktop popup, which the desk ruled out because that path cannot carry an event id. The inbox is
+# the client's own `--listen --output JSON` stream, one long-lived process, no bus, no daemon.
+# Measured by @soro in `localhost/cove-freehand:106-matrix` with `--network none`.
+# --------------------------------------------------------------------------------------------------
+ARG MATRIX=0
+ARG BRIDGE_SHA256=5763acdb997e0474bc6c2310014309091cbcefdc7ce9a76b2d5a602d363e5de8
+ARG LISTEN_SHA256=df8aa3b7412411c088b36b18a9506e79d416c47c95e282fc5d4a5b813121bc12
+
+COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
+COPY matrix-listen /usr/local/bin/matrix-listen
+RUN set -eu; \
+    echo "${BRIDGE_SHA256}  /opt/cove/freehand-matrix-bridge.py" | sha256sum -c -; \
+    echo "${LISTEN_SHA256}  /usr/local/bin/matrix-listen" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/matrix-listen; \
+    if [ "$MATRIX" != "1" ]; then \
+      rm -rf /opt/cove /usr/local/bin/matrix-listen; \
+    else \
+      apt-get update; \
+      apt-get install -y --no-install-recommends libmagic1; \
+      rm -rf /var/lib/apt/lists/*; \
+      pip install --no-cache-dir "matrix-commander==8.0.6"; \
+      python3 -c 'import magic' ; \
+      matrix-commander --version; \
+      python3 -c "import py_compile;py_compile.compile('/opt/cove/freehand-matrix-bridge.py',doraise=True)"; \
+      freehand --version; \
+    fi
+
