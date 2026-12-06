@@ -1,0 +1,27 @@
+diff --git a/freehand/server.py b/freehand/server.py
+index 954aca8..61dbf4e 100644
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -1153,6 +1153,22 @@ class Handler(BaseHTTPRequestHandler):
+                     if len(raw) > IMAGE_MAX:
+                         raise ApiError(413, f"{img.get('name') or 'An image'} is larger than 4 MB.")
+                     images.append((str(img.get("name") or "image"), raw))
++                # HOUSE (bomu, #110): a caller that already HAS the file should not have to build
++                # base64 JSON for it. `image_paths` takes the path and does the encoding here. The
++                # path is resolved through `linked_file`, which is the same guard the reply-image
++                # and file-action paths use -- resolved against the session's own cwd and the
++                # reply-image roots, so a link in a message is not permission to read the machine.
++                # Same caps, same refusal text: a caller cannot get a bigger image in by naming a
++                # path instead of sending bytes.
++                for raw_path in (data.get("image_paths") or [])[:IMAGES_MAX]:
++                    path = linked_file(c, raw_path)
++                    try:
++                        raw = path.read_bytes()
++                    except OSError:
++                        raise ApiError(400, f"{path.name} could not be read.") from None
++                    if len(raw) > IMAGE_MAX:
++                        raise ApiError(413, f"{path.name} is larger than 4 MB.")
++                    images.append((path.name, raw))
+                 images += hub.pictures(c, data.get("pictures"))       # kept with the session: sent once more
+                 mode = data.get("mode", "steer")
+                 if mode not in ("steer", "queue"):
