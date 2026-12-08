@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house11" \
+      org.opencontainers.image.version="0.1.2-house12" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -44,10 +44,13 @@ RUN set -eu; \
     TOP=$(dirname "$SITE"); \
     for p in /tmp/house-patches/*.patch; do \
       echo "HOUSE patch: $p"; \
-      patch -p1 -t --dry-run -d "$TOP" < "$p"; \
-      patch -p1 -t -d "$TOP" < "$p"; \
+      patch -p1 -t --no-backup-if-mismatch --dry-run -d "$TOP" < "$p"; \
+      patch -p1 -t --no-backup-if-mismatch -d "$TOP" < "$p"; \
     done; \
     rm -rf /tmp/house-patches; \
+    find "$SITE" -name '*.orig' -print -delete; \
+    find "$SITE" -name '*.rej' -print -delete; \
+    find "$SITE" -name '__pycache__' -type d -prune -print -exec rm -rf {} +; \
     grep -q 'run one after another, in order' "$SITE/prompt.md"; \
     grep -q 'if role == "tool" else it' "$SITE/runtime/providers.py"; \
     grep -q 'parallel_tool_calls") is False' "$SITE/runtime/providers.py"; \
@@ -55,9 +58,10 @@ RUN set -eu; \
     grep -q 'openai-chat sends only the opt-out' "$SITE/runtime/agent.py"; \
     grep -q 'is_json_request' "$SITE/server.py"; \
     grep -q '"--host", "--bind"' "$SITE/cli.py"; \
-    ! grep -q 'freehand_token' "$SITE/server.py"; \
-    ! grep -q 'FREEHAND_WEB_TOKEN' "$SITE/server.py"; \
-    ! grep -q 'own_origin' "$SITE/server.py"
+    ! grep -rq 'freehand_token' "$SITE"; \
+    ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
+    ! grep -rq 'own_origin' "$SITE"; \
+    ! grep -rq 'carries no sign-in' "$SITE"
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
