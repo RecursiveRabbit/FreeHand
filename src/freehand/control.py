@@ -517,6 +517,7 @@ class Controller:
         if not text and not images:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
+        text, images = self.attach(text, list(images or []))
         with self.lock:
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
@@ -596,6 +597,26 @@ class Controller:
     def asked(self) -> list[dict[str, Any]]:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
+
+    def attach(self, text: str, images: list[tuple[str, bytes]]) -> tuple[str, list[tuple[str, bytes]]]:
+        """Keep every attachment. Nothing is dropped without a line saying so.
+
+        The model's API can inline an image and cannot inline anything else, so a non-image is
+        written beside the session AS ITSELF and named in the message with the path it landed at —
+        the model has a shell and can open it. That is what "no restriction on type" can mean on a
+        chat API: the harness stops having an opinion about what a file is, and the only thing it
+        refuses is nothing at all. No count is refused either; see #176."""
+        notes, inline = [], []
+        for name, data in images:
+            if image_part(data):
+                inline.append((name, data))
+                continue
+            path = export.store_file(self.dir / ".state", name, data)
+            notes.append(f"{name} ({len(data)} bytes) at {path}")
+        if notes:
+            text += ("\n\n[harness] attached file(s), not inlined because the model's API takes images only — "
+                     "open them with a tool:\n" + "\n".join(f"  - {n}" for n in notes))
+        return text, inline
 
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
         try:

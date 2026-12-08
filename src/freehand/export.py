@@ -189,6 +189,21 @@ def store_image(d: Path, data: bytes) -> Path:
     return path
 
 
+def store_file(d: Path, name: str, data: bytes) -> Path:
+    """Write an attachment AS ITSELF, keeping its own name and extension.
+
+    `store_image` names a file by its position and derives the extension from the bytes, which is
+    right for a picture and wrong for anything else: a zip becomes `0003.bin` and the name the
+    person typed is gone. This keeps a safe form of the real name, so a file the model is told
+    about can be recognised in a directory listing later."""
+    folder = d / "attachments"
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(name or "attachment")).name).strip(".") or "attachment"
+    path = folder / f"{len(list(folder.iterdir())) + 1:04d}-{safe[:120]}"
+    path.write_bytes(data)
+    return path
+
+
 # ---- HTML -------------------------------------------------------------------------------------------------------- #
 CSS = """
 :root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --accent:#0e8a7e; --ok:#1a7f37;

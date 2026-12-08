@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
-from freehand.control import IMAGES_MAX, ControlError, Controller, history
+from freehand.control import ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -678,7 +678,7 @@ class Hub:
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
         found = []
-        for name in (names if isinstance(names, list) else [])[:IMAGES_MAX]:
+        for name in (names if isinstance(names, list) else []):
             path = c.dir / "images" / str(name)
             if not PICTURE.fullmatch(str(name)) or not path.is_file():
                 raise ApiError(404, "An image of that message is no longer there.")
@@ -1108,12 +1108,15 @@ class Handler(BaseHTTPRequestHandler):
                 return {"ok": True}
             if action == "message":
                 images = []
-                for img in (data.get("images") or [])[:IMAGES_MAX]:
+                for img in (data.get("images") or []):
                     try:
                         raw = base64.b64decode(str(img.get("data") or ""), validate=True)
                     except (binascii.Error, ValueError, AttributeError):
                         raise ApiError(400, "An image could not be read.") from None
-                    if len(raw) > IMAGE_MAX:
+                    # The 4 MB ceiling is a MODEL budget, not a transfer rule: an image is inlined
+                    # into the context and pays tokens. It applies to images only — a non-image is
+                    # stored and named, never inlined, so it is bounded by BODY_MAX alone (#176).
+                    if providers.image_mime(raw) and len(raw) > IMAGE_MAX:
                         raise ApiError(413, f"{img.get('name') or 'An image'} is larger than 4 MB.")
                     images.append((str(img.get("name") or "image"), raw))
                 # HOUSE (bomu, #110): a caller that already HAS the file should not have to build
@@ -1123,13 +1126,13 @@ class Handler(BaseHTTPRequestHandler):
                 # reply-image roots, so a link in a message is not permission to read the machine.
                 # Same caps, same refusal text: a caller cannot get a bigger image in by naming a
                 # path instead of sending bytes.
-                for raw_path in (data.get("image_paths") or [])[:IMAGES_MAX]:
+                for raw_path in (data.get("image_paths") or []):
                     path = linked_file(c, raw_path)
                     try:
                         raw = path.read_bytes()
                     except OSError:
                         raise ApiError(400, f"{path.name} could not be read.") from None
-                    if len(raw) > IMAGE_MAX:
+                    if providers.image_mime(raw) and len(raw) > IMAGE_MAX:
                         raise ApiError(413, f"{path.name} is larger than 4 MB.")
                     images.append((path.name, raw))
                 images += hub.pictures(c, data.get("pictures"))       # kept with the session: sent once more
@@ -1137,7 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
                 return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images[:IMAGES_MAX], mode=mode)}
+                                         images, mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

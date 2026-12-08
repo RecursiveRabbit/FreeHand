@@ -1175,11 +1175,15 @@ def test_a_failed_turn_returns_followups_it_never_started(project, monkeypatch):
     monkeypatch.setattr(c, "emit", seen.append)
     monkeypatch.setattr(c, "turn", lambda text, images: False)
     c.busy = True
-    c.send("later", [("shot.png", b"image")], mode="queue")
+    # A REAL 1x1 PNG, not b"image". The stub was a name that looked like an image over bytes that
+    # were not one, so after #176 (which stores a non-image and names it in the text) this test
+    # changed meaning without changing its subject. The fixture is now the object it claims to be.
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+    c.send("later", [("shot.png", png)], mode="queue")
     c.work("start", [])
     returned = next(e for e in seen if e["type"] == "returned")
     assert returned["texts"] == ["later"]
-    assert base64.b64decode(returned["images"][0]["data"]) == b"image"
+    assert base64.b64decode(returned["images"][0]["data"]) == png
     assert not c.queued and not c.deferred
 
 
