@@ -159,14 +159,14 @@ def test_session_lock_rejects_concurrent_writer(tmp_path):
 
 
 def test_server_rejects_negative_and_non_numeric_content_length(tmp_path):
-    httpd, hub = server.make_server(tmp_path, 0)
+    httpd, _hub = server.make_server(tmp_path, 0)
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         for bad in ("-10", "abc"):
             with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
                 req = (f"POST /api/trust HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
-                       f"Authorization: Bearer {hub.token}\r\nContent-Type: application/json\r\n"
+                       f"Content-Type: application/json\r\n"
                        f"Content-Length: {bad}\r\nConnection: close\r\n\r\n")
                 s.sendall(req.encode("ascii"))
                 resp = s.recv(4096).decode("utf-8", "replace")

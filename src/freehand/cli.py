@@ -824,9 +824,15 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 def cmd_web(args: argparse.Namespace) -> int:
     """The interface in a browser window (or, with --json, for the desktop app that starts this)."""
     from freehand import daemon, server
+    host = getattr(args, "host", "127.0.0.1")
     if args.daemon:
         return daemon.serve(Path.cwd())
     if args.background:
+        if host != "127.0.0.1":
+            print("The background server serves this machine only. Run `freehand web"
+                  + (f" --host {host}" if host else "") + "` in the foreground to choose an address.",
+                  file=sys.stderr)
+            return 1
         try:
             print(json.dumps(daemon.ensure(Path.cwd())), flush=True)
         except RuntimeError as exc:
@@ -834,16 +840,17 @@ def cmd_web(args: argparse.Namespace) -> int:
             return 1
         return 0
     try:
-        httpd, hub = server.make_server(Path.cwd(), args.port)
+        httpd, hub = server.make_server(Path.cwd(), args.port, host)
     except OSError as exc:
-        print(f"Could not listen on 127.0.0.1:{args.port} ({exc}).", file=sys.stderr)
+        print(f"Could not listen on {host}:{args.port} ({exc}).", file=sys.stderr)
         return 1
-    url = server.address(httpd, hub)
+    url = server.local_url(httpd)
     if args.json:                                    # one line for the program that started us
-        print(json.dumps({"url": url, "version": __version__}), flush=True)
+        print(json.dumps({"url": url, "version": __version__, "bind": host}), flush=True)
     else:
         print(f"Freehand {__version__} is at {url}\n"
-              "It answers this machine only, and only someone with this address. Ctrl-C stops it.", flush=True)
+              f"Listening on {host}:{httpd.server_address[1]}, with NO TOKEN: it answers anyone who can reach that "
+              "address, so access control belongs to whatever is in front of it. Ctrl-C stops it.", flush=True)
         if not args.no_open:
             import webbrowser
             webbrowser.open(url)
@@ -1161,8 +1168,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
-    p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
-    p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
+    p = sub.add_parser("web", help="the interface in a browser window, served to the address you give it")
+    p.add_argument("--port", type=int, default=0, help="port to listen on (default: any free one)")
+    p.add_argument("--host", "--bind", dest="host", default="127.0.0.1",
+                   help="address to listen on (default 127.0.0.1; 0.0.0.0 to let a container's front or a mesh "
+                        "interface reach it). There is no token: whoever can reach this address can use the API.")
     p.add_argument("--no-open", action="store_true", help="print the address instead of opening a browser")
     p.add_argument("--background", action="store_true",
                    help="for the desktop app: use the server running in the background, or start one that outlives "

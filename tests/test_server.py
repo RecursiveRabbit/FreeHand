@@ -26,8 +26,8 @@ class Client:
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
-    def request(self, path, body=None, headers=None, token=True):
-        send = {"Authorization": f"Bearer {self.hub.token}"} if token else {}
+    def request(self, path, body=None, headers=None):
+        send = {}
         if body is not None:
             send["Content-Type"] = "application/json"
         send.update(headers or {})
@@ -41,14 +41,13 @@ class Client:
             return exc.code, json.loads(raw) if raw.startswith(b"{") else {"text": raw.decode()}
 
     def raw(self, path):
-        req = urllib.request.Request(self.base + path, headers={"Authorization": f"Bearer {self.hub.token}"})
+        req = urllib.request.Request(self.base + path)
         with urllib.request.urlopen(req, timeout=20) as resp:
             return resp.headers, resp.read()
 
     def events(self, sid, seen):
         """Read the session's event stream into *seen* until the server closes."""
-        req = urllib.request.Request(f"{self.base}/api/sessions/{sid}/events",
-                                     headers={"Authorization": f"Bearer {self.hub.token}"})
+        req = urllib.request.Request(f"{self.base}/api/sessions/{sid}/events")
 
         def read():
             try:
@@ -202,44 +201,40 @@ def test_a_new_folder_is_asked_about_and_no_credentials_is_said_before_a_turn(tm
     assert client.request("/api/sessions/nope")[0] == 404 and client.request("/api/sessions/..")[0] == 404
 
 
-def test_only_the_page_that_holds_the_token_is_answered(client):
-    assert client.request("/api/state", token=False)[0] == 403
-    assert client.request("/api/state", headers={"Authorization": "Bearer wrong"})[0] == 403
-    assert client.request("/api/state", headers={"Host": "evil.example:80"})[0] == 403          # DNS rebinding
-    assert client.request("/api/trust", {"trusted": True}, headers={"Origin": "https://evil.example"})[0] == 403
-    assert client.request("/api/trust", {"trusted": True}, headers={"Content-Type": "text/plain"})[0] == 403
+def test_the_api_answers_anything_that_can_reach_it(client):
+    """There is no token, no cookie and no Host/Origin gate: reachability IS the authorisation, and the pod's
+    publish (or the host's front) is what decides who can reach it. Evans, 2026-12-08: "Freehand is intended to
+    allow any connection it receives regardless of source. We are not using any feature of Freehand for security."""
+    assert client.request("/api/state")[0] == 200                                                # no credential
+    assert client.request("/api/state", headers={"Authorization": "Bearer anything"})[0] == 200  # ignored, not refused
+    assert client.request("/api/state", headers={"Host": "evil.example:80"})[0] == 200           # no rebinding gate
+    assert client.request("/api/state", headers={"Origin": "https://evil.example"})[0] == 200    # no origin gate
+    assert session.trust(client.hub.cwd) is None                                                  # none of that trusted anything
+
+    # A request that CHANGES something must still be JSON: a plain form posted from another origin cannot reach a
+    # state-changing route by accident. That is a shape rule, not a credential — the only gate left.
+    assert client.request("/api/trust", {"trusted": True}, headers={"Content-Type": "text/plain"})[0] == 415
     assert session.trust(client.hub.cwd) is None
 
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-    with opener.open(f"{client.base}/?token={client.hub.token}", timeout=20) as page:   # what `freehand web` opens
+    with urllib.request.urlopen(client.base + "/", timeout=20) as page:                # the page, no address token
         html = page.read().decode()
-        assert page.url == client.base + "/" and "<title>Freehand</title>" in html
+        assert "<title>Freehand</title>" in html
         assert "default-src 'self'" in page.headers["Content-Security-Policy"]
-    with opener.open(client.base + "/api/state", timeout=20) as resp:                   # now by the cookie alone
-        assert json.loads(resp.read())["version"]
     for name in ("/app.js", "/app.css"):
-        with opener.open(client.base + name, timeout=20) as resp:
+        with urllib.request.urlopen(client.base + name, timeout=20) as resp:
             assert resp.read()
-    with pytest.raises(urllib.error.HTTPError) as bad:
-        urllib.request.urlopen(f"{client.base}/?token=wrong", timeout=20)
-    assert bad.value.code == 403
+
+    with urllib.request.urlopen(f"{client.base}/?token=anything", timeout=20) as stale:   # an old bookmark still works
+        assert "<title>Freehand</title>" in stale.read().decode()
 
 
-def test_two_servers_on_one_machine_keep_their_pages_signed_in(tmp_path):
-    # A browser sends a cookie for 127.0.0.1 to every port, so with one name for all, opening the second server's
-    # address signed the first one's pages out ("did not come from Freehand's own page").
-    first, second = Client(tmp_path / "one"), Client(tmp_path / "two")
-    try:
-        jar = urllib.request.HTTPCookieProcessor()
-        opener = urllib.request.build_opener(jar)
-        for c in (first, second):
-            opener.open(f"{c.base}/?token={c.hub.token}", timeout=20).read()
-        for c in (first, second):
-            with opener.open(c.base + "/api/state", timeout=20) as resp:
-                assert resp.status == 200
-    finally:
-        first.close()
-        second.close()
+def test_the_token_surface_is_gone_from_the_source():
+    """The acceptance is DELETION, and a grep is the only thing that can tell a later patch put it back. The
+    Dockerfile carries the same three negatives; this is the one a test run can read."""
+    import pathlib
+    src = pathlib.Path(server.__file__).read_text(encoding="utf-8")
+    assert "freehand_token" not in src and "FREEHAND_WEB_TOKEN" not in src and "own_origin" not in src
+    assert "Set-Cookie" not in src and "compare_digest" not in src
 
 
 def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tmp_path):
@@ -251,14 +246,14 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                             stderr=subprocess.PIPE, text=True, env={**os.environ})
     try:
         started = json.loads(proc.stdout.readline())
-        assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-        with opener.open(started["url"], timeout=20) as page:
+        assert started["url"].startswith("http://127.0.0.1:") and started["url"].endswith("/")
+        assert "?token=" not in started["url"] and started["bind"] == "127.0.0.1"
+        with urllib.request.urlopen(started["url"], timeout=20) as page:      # no address token, no cookie
             html = page.read().decode()
         assert "<title>Freehand</title>" in html
         for name in ("app.js", "app.css", "favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):
             assert name in html
-            with opener.open(started["url"].split("/?")[0] + "/" + name, timeout=20) as asset:   # each one is served
+            with urllib.request.urlopen(started["url"].rstrip("/") + "/" + name, timeout=20) as asset:
                 assert asset.status == 200 and asset.read()
         with opener.open(started["url"].split("/?")[0] + "/api/state", timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
@@ -954,11 +949,13 @@ def test_a_refused_post_closes_its_connection_so_the_next_request_is_not_read_fr
     import http.client
     conn = http.client.HTTPConnection("127.0.0.1", client.httpd.server_address[1], timeout=10)
     body = json.dumps({"text": "hello"})
-    conn.request("POST", "/api/sessions", body=body, headers={"Content-Type": "application/json"})   # no token
+    # the one remaining gate: a request that changes something must be JSON, because a plain form posted from
+    # another origin cannot be JSON. The body is not read, so the connection cannot carry another request.
+    conn.request("POST", "/api/sessions", body=body, headers={"Content-Type": "text/plain"})
     resp = conn.getresponse()
-    assert resp.status == 403 and resp.getheader("Connection") == "close"
+    assert resp.status == 415 and resp.getheader("Connection") == "close"
     resp.read()
-    conn.request("GET", "/api/ping", headers={"Authorization": f"Bearer {client.hub.token}"})   # a new connection
+    conn.request("GET", "/api/ping")                                                          # a new connection
     resp = conn.getresponse()
     assert resp.status == 200 and json.loads(resp.read())["pid"]
 

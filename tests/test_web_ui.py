@@ -36,7 +36,7 @@ def test_local_link_type_icons_are_escaped_local_svg(name, kind, icon):
     assert 'src=' not in html
 
 
-def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
+def test_preview_is_readonly_capped_and_root_restricted(client):
     sid = client.request("/api/sessions", {})[1]["id"]
     prefix = f"/api/sessions/{sid}/file-preview?path="
     html = '<script>window.pwned=1</script><img src=x onerror=alert(1)>'
@@ -44,7 +44,6 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     code, data = client.request(prefix + "source.html")
     assert code == 200 and data["text"] == html and data["kind"] == "html"
     assert data["can_browse"] and not data["can_open"]
-    assert client.request(prefix + "source.html", token=False)[0] == 403
     assert client.request(f"/api/sessions/{sid}/file-action", {"path": "source.html", "action": "open"})[0] == 415
     (client.hub.cwd / "report.pdf").write_bytes(b"%PDF-1.4\nplain example")
     code, pdf = client.request(prefix + "report.pdf")

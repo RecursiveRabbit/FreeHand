@@ -236,14 +236,13 @@ def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches)
     assert not launches
 
 
-def test_native_actions_are_authenticated_post_only_and_use_argv(client, launches):
+def test_native_actions_are_post_only_type_checked_and_use_argv(client, launches):
     sid = client.request("/api/sessions", {})[1]["id"]
     file = client.hub.cwd / "a ; $(touch nope) '中文'.pdf"
     file.write_bytes(b"%PDF-1.4")
     endpoint = f"/api/sessions/{sid}/file-action"
     body = {"path": file.name, "action": "open"}
-    assert client.request(endpoint, body, token=False)[0] == 403
-    assert client.request(endpoint, body, headers={"Origin": "https://other.example"})[0] == 403
+    assert client.request(endpoint, body, headers={"Content-Type": "text/plain"})[0] == 415
     assert client.request(endpoint + "?path=" + quote(file.name))[0] == 404
     client.request(f"/api/sessions/{sid}/file-info?path=" + quote(file.name))
     client.raw(f"/api/sessions/{sid}/download?path=" + quote(file.name))

@@ -31,6 +31,39 @@ authority/question, not for a step.
   in the subject and a reason in the body. If a house change can be a patch file under `patches/`, it
   is one — that is how it fails loudly at the next pin instead of merging silently.
 
+## The web door: there is NO token, and that is the decision
+
+FreeHand 0.1.2 ships a per-process web token: `server.py` mints one at startup, writes it into every request's
+cookie check, refuses a request whose `Host` is not its own, and refuses a changing request whose `Origin` is not
+its own page. **The house fork deletes all of it.** No token, no cookie, no `?token=` address, no `Host` gate, no
+`Origin` gate, no config key and no mode — because a client that can be told "send this token" is a client that has
+been told a token exists, and this install's access control is not FreeHand's to hold.
+
+Reasons, in the order they were decided:
+
+- The operator, 2026-12-07: *"We're authenticating with Wireguard (Tailscale) not with the token. Limit access to
+TheMachine, bryn's macbook air, and the Razr Fold but disable the token requirement."*
+- The operator, 2026-12-08, ruling out every compromise: *"Freehand is intended to allow any connection it receives
+regardless of source. We are not using any feature of Freehand for security. I don't want any client to understand
+that it can send a token to Freehand or ever know what a Freehand token is."* And: *"That's not Freehand's
+responsibility either. Freehand is the surface by which the agent interacts with the system and literally nothing
+else. We are building Cove."*
+- The house standard for where the boundary does live: `vault/specs/host-access.md` (UFW at the host, an allow-list
+at the front).
+
+What replaces it: **reachability is the authorisation.** `freehand web` binds `127.0.0.1` unless told otherwise
+(`--host` / `--bind`), so a plain install is still reachable only by the person who started it; a container install
+binds the container's interface and the pod's publish decides what reaches it (`-p 127.0.0.1:8130:8123`). There is
+no relay: a relay existed only to move a loopback socket onto a container interface while preserving a `Host`, an
+`Origin` and a cookie, and none of those exist to preserve.
+
+One rule survives, and it is a shape rule rather than a credential: **a request that changes something must be
+JSON.** A plain form posted from another origin cannot be JSON, so a cross-site form post cannot reach a
+state-changing route by accident. `help`-visible, testable, and the only gate left.
+
+The banner says it out loud — *"Listening on …: with NO TOKEN"* — because a silent "no token" and a silent
+"token" are indistinguishable until somebody opens the wrong door.
+
 ## Upstream intake and cadence
 
 Cadence, chosen by the maintainer and changeable by the maintainer: **weekly, on every upstream tag,

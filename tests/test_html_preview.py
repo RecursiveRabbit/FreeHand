@@ -51,12 +51,13 @@ def test_html_gets_an_isolated_origin_but_source_and_download_stay_data(client, 
     assert 'Set-Cookie' not in headers and headers['Referrer-Policy'] == 'no-referrer'
     assert headers['Cache-Control'] == 'no-store' and headers['X-Content-Type-Options'] == 'nosniff'
     at = f'/api/sessions/{sid}'
-    assert client.request(at + '/file-preview?path=' + quote('site/' + data['name']), token=False)[0] == 403
+    assert client.request(at + '/file-preview?path=' + quote('site/' + data['name']))[0] == 200   # no token needed
     headers, downloaded = client.raw(at + '/download?path=' + quote('site/' + data['name']))
     assert downloaded == body and headers['Content-Type'] == 'application/octet-stream'
-    assert client.request('/api/state', headers={'Origin': 'null'})[0] == 403
+    # the main API has no Origin gate (the preview origin above is a different server, and keeps its own)
     origin = urlsplit(url)._replace(path='', query='', fragment='').geturl()
-    assert client.request('/api/state', headers={'Origin': origin})[0] == 403
+    assert client.request('/api/state', headers={'Origin': 'null'})[0] == 200
+    assert client.request('/api/state', headers={'Origin': origin})[0] == 200
     assert fetch(url, method='POST', data=b'{}')[0] == 501
     assert fetch(url, headers={'Host': 'foreign.example'})[0] == 403
 
@@ -95,8 +96,8 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
     path = 'site/' + data['name']
     body = {'path': path, 'action': 'browser'}
     assert not launches
-    assert client.request(at, body, token=False)[0] == 403
-    assert client.request(at, body, headers={'Origin': 'null'})[0] == 403
+    assert client.request(at, body, headers={'Content-Type': 'text/plain'})[0] == 415   # the one gate left: shape
+    assert not launches
     assert client.request(at, body)[0] == 200
     assert launches[-1][0] == ['/usr/bin/open', data['preview_url']]
     monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='linux'))

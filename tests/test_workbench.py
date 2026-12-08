@@ -55,8 +55,11 @@ def test_state_survives_server_ports_and_merges_separate_drafts(client, tmp_path
         data = get(other, "state")[1]
         assert json.loads(data["freehand.drafts"]) == {"a": "new", "b": "second"}
         assert data["freehand.sideWidth"] == "333" and client.base != other.base
-        assert other.request("/api/workbench/state", token=False)[0] == 403
-        assert other.request("/api/workbench/state", {"changes": {}}, headers={"Origin": "https://bad.test"})[0] == 403
+        # no token and no Origin gate: the second server answers too, and the one shape rule still holds
+        assert other.request("/api/workbench/state")[0] == 200
+        assert other.request("/api/workbench/state", {"changes": {}}, headers={"Origin": "https://bad.test"})[0] == 200
+        assert other.request("/api/workbench/state", {"changes": {}},
+                             headers={"Content-Type": "text/plain"})[0] == 415
         assert post(other, "state", changes={"not-a-preference": "x"})[0] == 400
         assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
     finally:

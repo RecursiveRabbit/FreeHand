@@ -4,12 +4,13 @@ A small HTTP server on the loopback interface, standard library only. It serves 
 the same sessions the terminal interface uses (control.py runs them), with one stream of events per session
 (server-sent events).
 
-Whoever can call this API can run commands as you, so three things keep it to the person who started it:
-- it listens on 127.0.0.1 only;
-- every request needs the token made at startup. The address `freehand web` opens carries it once; the page then
-  holds it in a cookie that other sites cannot send (SameSite=Strict) or read (HttpOnly);
-- the Host header must be this server's own, so a foreign name that was pointed at 127.0.0.1 (DNS rebinding) is
-  refused, and a request that changes something must come from this server's own page (Origin).
+Whoever can call this API can run commands as you, so **this server carries no token, no cookie and no
+Host/Origin gate: it answers anyone who can reach the address it is bound to, and access control belongs to whatever
+is put in front of it.** It binds `127.0.0.1` unless told otherwise (`--host`, or `--bind`), so a plain install is
+still reachable only by the person who started it; a container or mesh install binds an interface its front is
+allowed to reach and lets the front decide who gets through. `freehand web` prints which address it is serving and
+says in its own output that there is no token, because a silent "no token" and a silent "token" are
+indistinguishable until somebody opens the wrong door.
 """
 from __future__ import annotations
 
@@ -17,12 +18,10 @@ import base64
 import binascii
 import csv
 import io
-import hmac
 import json
 import os
 import queue
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -59,9 +58,6 @@ def themed(page: bytes) -> bytes:
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
 
 
-# Browsers keep cookies per host, not per port: each server names its own, or a second `freehand web` (or the desktop
-# app beside the command line) would sign the first one's pages out.
-COOKIE = "freehand_token_{port}"
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = 4_000_000          # what the terminal interface accepts for one image
@@ -230,13 +226,10 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
 
 
 class Hub:
-    """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
+    """What one server process holds: the folder it was started in, and the sessions it has open."""
 
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd.resolve()
-        # HOUSE: an operator may pin the token (FREEHAND_WEB_TOKEN), so a restart does not
-        # invalidate every browser cookie. Unset, the shipped behaviour is unchanged.
-        self.token = (os.environ.get("FREEHAND_WEB_TOKEN") or "").strip() or secrets.token_urlsafe(24)
         self.controllers: dict[str, Controller] = {}
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
@@ -734,31 +727,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args: Any) -> None:     # the terminal that started the server stays quiet
         pass
 
-    # ---- who is asking -------------------------------------------------------------------------------------------- #
-    def cookie(self) -> str:
-        return COOKIE.format(port=self.server.server_address[1])
+    # ---- what was asked ------------------------------------------------------------------------------------------- #
+    def is_json_request(self) -> bool:
+        """Whether a request that changes something is shaped like one this API accepts.
 
-    def own_origin(self) -> set[str]:
-        port = self.server.server_address[1]
-        return {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
-
-    def allowed(self, changing: bool) -> bool:
-        if f"http://{self.headers.get('Host', '')}" not in self.own_origin():
-            return False
-        origin = self.headers.get("Origin")
-        if origin is not None and origin not in self.own_origin():
-            return False
-        if changing and (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
-            return False                              # a plain form posted from another page cannot be JSON
-        given = ""
-        for part in (self.headers.get("Cookie") or "").split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == self.cookie():
-                given = value
-        bearer = self.headers.get("Authorization") or ""
-        if bearer.startswith("Bearer "):
-            given = bearer[7:]
-        return hmac.compare_digest(given.encode(), self.hub.token.encode())
+        This is not a credential check — the server has no token and no access concept. It is a shape rule: a request
+        that changes something must be JSON, so a plain form posted from another origin cannot reach a state-changing
+        route by accident.
+        """
+        return (self.headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
 
     # ---- replies -------------------------------------------------------------------------------------------------- #
     def reply(self, status: int, body: bytes, content_type: str, headers: dict[str, str] | None = None) -> None:
@@ -801,20 +778,6 @@ class Handler(BaseHTTPRequestHandler):
         self.hub.active = time.time()
         url = urllib.parse.urlsplit(self.path)
         query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        if url.path == "/" and "token" in query:      # the address `freehand web` opened: keep the token, drop it
-            ok = hmac.compare_digest(query["token"].encode(), self.hub.token.encode())
-            ok = ok and f"http://{self.headers.get('Host', '')}" in self.own_origin()
-            # HOUSE: a session cookie is discarded when a phone browser reclaims a backgrounded
-            # tab, which reads to the person as being logged out for no reason. Thirty days.
-            cookie = (f"{self.cookie()}={self.hub.token}; HttpOnly; SameSite=Strict; Path=/; "
-                      f"Max-Age=2592000")
-            self.reply(303 if ok else 403, b"" if ok else b"This link is not valid for the running server.\n",
-                       "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": cookie} if ok else None)
-            return
-        if not self.allowed(changing=False):
-            self.reply(403, b"Open Freehand with the address `freehand web` printed; this one carries no sign-in.\n",
-                       "text/plain; charset=utf-8")
-            return
         if url.path in STATIC:
             data, kind = STATIC[url.path]
             if url.path == "/":
@@ -1042,10 +1005,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self.hub.active = time.time()
-        if not self.allowed(changing=True):
+        if not self.is_json_request():
             # the body is not read: the connection cannot carry another request, which would start inside it
             self.close_connection = True
-            self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
+            self.json({"error": "A request that changes something must be JSON.", "code": "refused"}, 415)
             return
         try:
             self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
@@ -1229,10 +1192,10 @@ class Handler(BaseHTTPRequestHandler):
         raise ApiError(404, "Not found.")
 
 
-def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
+def make_server(cwd: Path, port: int = 0, host: str = "127.0.0.1") -> tuple[ThreadingHTTPServer, Hub]:
     hub = Hub(cwd)
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
     close = httpd.server_close
 
@@ -1248,5 +1211,9 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     return httpd, hub
 
 
-def address(httpd: ThreadingHTTPServer, hub: Hub) -> str:
-    return f"http://127.0.0.1:{httpd.server_address[1]}/?token={hub.token}"
+def local_url(httpd: ThreadingHTTPServer) -> str:
+    """The address to hand the browser on this machine: a wildcard bind is reachable at loopback from here."""
+    host = str(httpd.server_address[0])
+    if host in ("", "0.0.0.0", "::"):
+        host = "127.0.0.1"
+    return f"http://{host}:{httpd.server_address[1]}/"

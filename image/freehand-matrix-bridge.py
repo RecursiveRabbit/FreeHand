@@ -13,8 +13,11 @@ run an ordinary turn in the twin's own session through FreeHand's existing
 inbound path:
 
     POST http://127.0.0.1:<port>/api/sessions/<sid>/message
-         Authorization: Bearer <the pod's own FREEHAND_WEB_TOKEN secret>
          {"text": "<provenance line>\\n<body>", "mode": "steer"}
+
+FreeHand has no token and no Host/Origin gate, so the bridge sends no credential and
+presents nothing: it calls the loopback socket and that is the whole of the authorisation.
+The pod's publish is what decides who can reach that socket.
 
 Dedupe is by Matrix event id against FreeHand's own journal
 (<FREEHAND_HOME>/sessions/<sid>/log/journal.jsonl), which is where the injected
@@ -34,26 +37,10 @@ import urllib.error
 import urllib.request
 
 PORT = os.environ.get("FREEHAND_WEB_PORT", "8123")
-TOKEN_FROM = os.environ.get("FREEHAND_WEB_TOKEN_SECRET", "/run/secrets/freehand-web-token")
-TOKEN = ""   # read from TOKEN_FROM in main(); module-level so api() has something to name
 HOME = os.environ.get("FREEHAND_HOME", "/freehand-home")
 SESSION = os.environ.get("FREEHAND_SESSION_ID", "")
 SESSION_FILE = os.path.join(HOME, "matrix-bridge-session")
 CREDENTIALS = os.path.join(HOME, "matrix", "credentials.json")
-
-
-def web_token() -> str:
-    """FreeHand's own sign-in token, from the secret its entrypoint already reads.
-
-    The pod mounts it 0400 (suite.conf names the secret); this process is started later
-    with `podman exec`, so it inherits nothing — it reads the same file the entrypoint
-    read, and the value never touches argv, the environment, or a log."""
-    try:
-        with open(TOKEN_FROM, encoding="utf-8") as fh:
-            return fh.read().strip()
-    except OSError as exc:
-        print(f"bridge: cannot read the web token from {TOKEN_FROM}: {exc}", file=sys.stderr, flush=True)
-        return ""
 
 
 def say(*parts):
@@ -61,12 +48,10 @@ def say(*parts):
 
 
 def api(path: str, payload: dict | None = None) -> dict:
-    """One call into FreeHand's own server, on its loopback socket, as its own page."""
+    """One call into FreeHand's own server, on its loopback socket."""
     url = f"http://127.0.0.1:{PORT}{path}"
     data = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET")
-    req.add_header("Host", f"127.0.0.1:{PORT}")
-    req.add_header("Authorization", f"Bearer {TOKEN}")
     if data:
         req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -131,12 +116,6 @@ def turn_text(m: dict) -> str:
 
 
 def main() -> int:
-    global TOKEN
-    TOKEN = web_token()
-    if not TOKEN:
-        say(f"no sign-in token at {TOKEN_FROM}; FreeHand refuses every request without one")
-        return 2
-    say(f"sign-in token read from {TOKEN_FROM} ({len(TOKEN)} characters)")
     # The session must be the SAME one next time or the dedupe starts from nothing: the
     # journal it reads is that session's. So the id is pinned in the pod's own state, and a
     # session is opened only when there is no pinned one yet.

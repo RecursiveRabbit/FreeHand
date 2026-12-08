@@ -51,16 +51,16 @@ def build_id() -> str:
 def read_state() -> dict[str, Any] | None:
     try:
         state = json.loads(state_path().read_text(encoding="utf-8"))
-        return state if isinstance(state, dict) and state.get("url") and state.get("token") else None
+        return state if isinstance(state, dict) and state.get("url") else None
     except (FileNotFoundError, ValueError):
         return None
 
 
 def _call(state: dict[str, Any], path: str, body: dict[str, Any] | None = None, timeout: float = 3.0) -> Any:
-    base = state["url"].split("/?", 1)[0]
+    base = state["url"].rstrip("/")
     req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
                                  method="GET" if body is None else "POST",
-                                 headers={"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read() or b"{}")
 
@@ -132,7 +132,7 @@ def serve(cwd: Path) -> int:
     httpd, hub = server.make_server(cwd, 0)
     build = build_id()
     hub.build = build
-    state = {"url": server.address(httpd, hub), "token": hub.token, "pid": os.getpid(), "build": build,
+    state = {"url": server.local_url(httpd), "pid": os.getpid(), "build": build,
              "version": __version__, "started": time.time()}
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
