@@ -1,10 +1,14 @@
 # microsoft/FreeHand, pinned to freehand-ai 0.1.2
 # (tag v0.1.2, commit 024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0, PyPI wheel digest-verified below).
-# No source patch, no house prompt, no wrapper harness. Three additions only:
-#   1. the relay that moves FreeHand's own loopback socket onto the container interface,
-#   2. a provider stanza with no secret in it, and
-#   3. the backport of upstream 60e8ae3 (microsoft/FreeHand#99, closing microsoft/FreeHand#84),
-#      because the wheel we pin predates it.
+# No house prompt, no wrapper harness. Two additions only:
+#   1. house patches under patches/, each applied as a real diff so it fails loudly at the next pin,
+#   2. a provider stanza with no secret in it.
+#
+# There is NO RELAY. Until 0.1.2-house11 this image moved FreeHand's loopback socket onto the
+# container interface with a socat hop, because the shipped server refuses a foreign Host and needs
+# a token. Both of those are deleted in house11, so there is nothing left to translate: the server
+# binds the container's interface (`--host`, default 0.0.0.0 in the entrypoint) and the pod's
+# PUBLISH is the door. socat is no longer installed for that reason.
 #
 # NUMBERING NOTE, because an unqualified `#99` on a house ticket is a different ticket: the numbers
 # in this file and in docs/house/ are UPSTREAM GitHub numbers. House tickets are Taiga and carry a
@@ -18,7 +22,7 @@ LABEL org.opencontainers.image.title="freehand-pod" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates socat patch openssh-client \
+ && apt-get install -y --no-install-recommends git curl ca-certificates patch openssh-client \
  && rm -rf /var/lib/apt/lists/*
 
 ARG FREEHAND_WHEEL_SHA256=27d416b6d0a4891d3da2b4cc60251c5f36835aa9df9c8417deb5699bde27101c
@@ -85,8 +89,8 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # Measured by @soro in `localhost/cove-freehand:106-matrix` with `--network none`.
 # --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
-ARG BRIDGE_SHA256=5763acdb997e0474bc6c2310014309091cbcefdc7ce9a76b2d5a602d363e5de8
-ARG LISTEN_SHA256=0351e211e07243e05ded1fa369c59c8f99198a83ccafa559e998901a1ff68985
+ARG BRIDGE_SHA256=2a30916fe3bab723670fd21c7995cf7ce7b52f3c3ae969c983543391db4a6832
+ARG LISTEN_SHA256=d2f44c8b2f2f33188432addac32b4ced03dee71b49c077cf77934f4c2cb5e1b6
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen

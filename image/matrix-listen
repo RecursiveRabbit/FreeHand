@@ -1,7 +1,8 @@
 #!/bin/bash
 # #106: the twin's pod, as one process tree.
 #
-#   freehand web                     the resident's harness, on 127.0.0.1 as shipped
+#   freehand web                     the resident's harness, on the container's own interface
+#                                    (no token and no Host/Origin gate: the pod's publish is the door)
 #   matrix-commander --listen  --->  freehand-matrix-bridge  --->  the same server's
 #   (the CLI's own receive stream)    (one turn per event)          /api/sessions/<id>/message
 #
@@ -32,6 +33,7 @@ set -euo pipefail
 
 : "${FREEHAND_HOME:=/freehand-home}"
 : "${FREEHAND_WEB_PORT:=8123}"
+: "${FREEHAND_BIND:=0.0.0.0}"
 CRED="$FREEHAND_HOME/matrix/credentials.json"
 STORE="$FREEHAND_HOME/matrix/store"
 
@@ -44,7 +46,7 @@ if [ ! -f "$CRED" ]; then
 fi
 
 # The harness, exactly as the image's entrypoint starts it: loopback, no browser, its own token.
-freehand web --no-open --port "$FREEHAND_WEB_PORT" >&2 &
+freehand web --no-open --port "$FREEHAND_WEB_PORT" --host "$FREEHAND_BIND" >&2 &
 
 # stderr stays on the pod's own stderr (the log); only stdout is the event stream the bridge reads.
 matrix-commander --credentials "$CRED" --store "$STORE" --listen FOREVER --output JSON \
