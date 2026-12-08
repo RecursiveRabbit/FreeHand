@@ -1239,3 +1239,50 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_a_non_image_attachment_is_stored_and_named_rather_than_dropped(project, monkeypatch):
+    """#176: the attachment path was image-only, and a .zip was silently discarded.
+
+    Nothing may be dropped without a line saying so, and no count may truncate: this asserts
+    both halves at the point where the model's input is built, which is the only place that
+    can tell an inlined image from a file that had to be written down.
+    """
+    import io, zipfile
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    captured = {}
+    monkeypatch.setattr(c, "turn", lambda text, images: captured.update(text=text, images=images) or False)
+
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("inside.txt", "hello")
+    zipped = buf.getvalue()
+
+    c.attach("see attached", [])                          # no-op control
+    text, inline = c.attach("see attached", [("shot.png", png), ("report.zip", zipped)])
+
+    assert [name for name, _ in inline] == ["shot.png"]   # the image is still inlined
+    assert zipped not in [data for _, data in inline]     # the zip never becomes an image part
+    assert "report.zip" in text and "attached file(s), not inlined" in text
+    assert f"({len(zipped)} bytes)" in text               # the size is stated, not implied
+    stored = [p for p in (c.dir / ".state" / "attachments").glob("*report.zip")]
+    assert stored and stored[0].read_bytes() == zipped    # the bytes arrived whole, on disk
+    assert "shot.png" not in text                         # an inlined image is not also named
+
+
+def test_nine_attachments_are_all_kept(project):
+    """The old cap was IMAGES_MAX = 8 slices in four places; the ninth file was silently absent."""
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    files = [(f"note-{i}.txt", f"content {i}".encode()) for i in range(12)]
+    text, inline = c.attach("twelve files", files)
+    assert len(inline) == 0
+    for name, data in files:
+        assert name in text, f"{name} is not named in the text"
+    stored = sorted((c.dir / ".state" / "attachments").glob("*"))
+    assert len(stored) == 12, f"{len(stored)} stored, expected 12"
+    assert {p.read_bytes() for p in stored} == {data for _, data in files}

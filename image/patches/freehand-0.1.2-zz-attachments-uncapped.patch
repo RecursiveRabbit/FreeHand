@@ -1,0 +1,124 @@
+--- a/freehand/control.py
++++ b/freehand/control.py
+@@ -517,6 +517,7 @@ class Controller:
+         if not text and not images:
+             raise ControlError("The message is empty.")
+         text = text or "(see the image)"
++        text, images = self.attach(text, list(images or []))
+         with self.lock:
+             if self.busy:
+                 parts = [image_part(data) for _, data in images or []]
+@@ -597,6 +598,26 @@ class Controller:
+         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
+         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
+ 
++    def attach(self, text: str, images: list[tuple[str, bytes]]) -> tuple[str, list[tuple[str, bytes]]]:
++        """Keep every attachment. Nothing is dropped without a line saying so.
++
++        The model's API can inline an image and cannot inline anything else, so a non-image is
++        written beside the session AS ITSELF and named in the message with the path it landed at —
++        the model has a shell and can open it. That is what "no restriction on type" can mean on a
++        chat API: the harness stops having an opinion about what a file is, and the only thing it
++        refuses is nothing at all. No count is refused either; see #176."""
++        notes, inline = [], []
++        for name, data in images:
++            if image_part(data):
++                inline.append((name, data))
++                continue
++            path = export.store_file(self.dir / ".state", name, data)
++            notes.append(f"{name} ({len(data)} bytes) at {path}")
++        if notes:
++            text += ("\n\n[harness] attached file(s), not inlined because the model's API takes images only — "
++                     "open them with a tool:\n" + "\n".join(f"  - {n}" for n in notes))
++        return text, inline
++
+     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+         try:
+             message: str | None = text
+--- a/freehand/export.py
++++ b/freehand/export.py
+@@ -189,6 +189,21 @@ def store_image(d: Path, data: bytes) -> Path:
+     return path
+ 
+ 
++def store_file(d: Path, name: str, data: bytes) -> Path:
++    """Write an attachment AS ITSELF, keeping its own name and extension.
++
++    `store_image` names a file by its position and derives the extension from the bytes, which is
++    right for a picture and wrong for anything else: a zip becomes `0003.bin` and the name the
++    person typed is gone. This keeps a safe form of the real name, so a file the model is told
++    about can be recognised in a directory listing later."""
++    folder = d / "attachments"
++    folder.mkdir(parents=True, exist_ok=True)
++    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(name or "attachment")).name).strip(".") or "attachment"
++    path = folder / f"{len(list(folder.iterdir())) + 1:04d}-{safe[:120]}"
++    path.write_bytes(data)
++    return path
++
++
+ # ---- HTML -------------------------------------------------------------------------------------------------------- #
+ CSS = """
+ :root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --accent:#0e8a7e; --ok:#1a7f37;
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -34,7 +34,7 @@ from pathlib import Path
+ from typing import Any
+ 
+ from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
+-from freehand.control import IMAGES_MAX, ControlError, Controller, history
++from freehand.control import ControlError, Controller, history
+ from freehand.html_preview import HTML_FILES, HTMLPreviews
+ from freehand.runtime import auth, providers
+ from freehand.runtime.agent import plan_signs
+@@ -678,7 +678,7 @@ class Hub:
+     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
+         """Images kept with the session, by name, to send again (a message tried again or edited)."""
+         found = []
+-        for name in (names if isinstance(names, list) else [])[:IMAGES_MAX]:
++        for name in (names if isinstance(names, list) else []):
+             path = c.dir / "images" / str(name)
+             if not PICTURE.fullmatch(str(name)) or not path.is_file():
+                 raise ApiError(404, "An image of that message is no longer there.")
+@@ -1108,12 +1108,15 @@ class Handler(BaseHTTPRequestHandler):
+                 return {"ok": True}
+             if action == "message":
+                 images = []
+-                for img in (data.get("images") or [])[:IMAGES_MAX]:
++                for img in (data.get("images") or []):
+                     try:
+                         raw = base64.b64decode(str(img.get("data") or ""), validate=True)
+                     except (binascii.Error, ValueError, AttributeError):
+                         raise ApiError(400, "An image could not be read.") from None
+-                    if len(raw) > IMAGE_MAX:
++                    # The 4 MB ceiling is a MODEL budget, not a transfer rule: an image is inlined
++                    # into the context and pays tokens. It applies to images only — a non-image is
++                    # stored and named, never inlined, so it is bounded by BODY_MAX alone (#176).
++                    if providers.image_mime(raw) and len(raw) > IMAGE_MAX:
+                         raise ApiError(413, f"{img.get('name') or 'An image'} is larger than 4 MB.")
+                     images.append((str(img.get("name") or "image"), raw))
+                 # HOUSE (bomu, #110): a caller that already HAS the file should not have to build
+@@ -1123,13 +1126,13 @@ class Handler(BaseHTTPRequestHandler):
+                 # reply-image roots, so a link in a message is not permission to read the machine.
+                 # Same caps, same refusal text: a caller cannot get a bigger image in by naming a
+                 # path instead of sending bytes.
+-                for raw_path in (data.get("image_paths") or [])[:IMAGES_MAX]:
++                for raw_path in (data.get("image_paths") or []):
+                     path = linked_file(c, raw_path)
+                     try:
+                         raw = path.read_bytes()
+                     except OSError:
+                         raise ApiError(400, f"{path.name} could not be read.") from None
+-                    if len(raw) > IMAGE_MAX:
++                    if providers.image_mime(raw) and len(raw) > IMAGE_MAX:
+                         raise ApiError(413, f"{path.name} is larger than 4 MB.")
+                     images.append((path.name, raw))
+                 images += hub.pictures(c, data.get("pictures"))       # kept with the session: sent once more
+@@ -1137,7 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
+                 if mode not in ("steer", "queue"):
+                     raise ApiError(400, "Message mode must be steer or queue.")
+                 return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
+-                                         images[:IMAGES_MAX], mode=mode)}
++                                         images, mode=mode)}
+             if action == "shell":
+                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
+             if action == "revert-files":

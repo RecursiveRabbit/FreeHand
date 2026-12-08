@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house12" \
+      org.opencontainers.image.version="0.1.2-house13" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -39,6 +39,10 @@ RUN echo "${FREEHAND_WHEEL_SHA256}  /tmp/freehand_ai-0.1.2-py3-none-any.whl" | s
 # descriptive sentence, in FreeHand's own voice, no rule and no workflow. Applied as a real
 # patch so it FAILS LOUDLY if the pinned 0.1.2 file is not what we reviewed.
 COPY patches/ /tmp/house-patches/
+# PATCHES APPLY IN GLOB ORDER, so the NAME decides the ORDER. A patch whose context overlaps an
+# earlier one must sort after it: `zz-attachments-uncapped` is named that way because it edits the
+# same lines of server.py that image-paths and no-web-token do, and applying it first failed the
+# build on hunk 5. (Learned the hard way, 2026-12-08: the first house13 build died here.)
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -58,6 +62,8 @@ RUN set -eu; \
     grep -q 'openai-chat sends only the opt-out' "$SITE/runtime/agent.py"; \
     grep -q 'is_json_request' "$SITE/server.py"; \
     grep -q '"--host", "--bind"' "$SITE/cli.py"; \
+    grep -q 'def store_file' "$SITE/export.py"; \
+    grep -q 'attached file(s), not inlined' "$SITE/control.py"; \
     ! grep -rq 'freehand_token' "$SITE"; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
