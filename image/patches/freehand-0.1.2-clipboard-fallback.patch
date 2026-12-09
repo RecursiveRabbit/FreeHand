@@ -1,0 +1,83 @@
+diff --git a/freehand/web/app.js b/freehand/web/app.js
+index c08d6d5..12707fc 100644
+--- a/freehand/web/app.js
++++ b/freehand/web/app.js
+@@ -255,30 +255,57 @@ window.addEventListener("unhandledrejection", (event) => {
+   notice(`Unexpected error: ${msg}`, { copyDiag: true });
+ });
+ 
++// Copy is asked for by buttons all over the page, and it has to work on the origin this is actually served from.
++// `navigator.clipboard` exists only in a secure context (https, http://localhost, http://127.0.0.1); a pod published
++// on a plain-HTTP address has no such object, and the call threw before it could reject. The test is whether the
++// OBJECT is there, never `isSecureContext`: a secure context can still refuse (permission, a sandboxed frame) and an
++// insecure one can still copy through execCommand. execCommand on a selected textarea is the older road and this
++// file already uses it for insertText and delete, so it is a house idiom rather than a new dependency.
+ async function copy(text, said = "copied", button = null) {
+-  try {
+-    await navigator.clipboard.writeText(text);
+-    if (button) {
+-      if (!button._copyOriginal) button._copyOriginal = [button.innerHTML, button.title,
+-                                                        button.getAttribute("aria-label")];
+-      clearTimeout(button._copyTimer);
+-      button.replaceChildren(icon("check"));
+-      button.classList.add("copied");
+-      button.title = "Copied";
+-      button.setAttribute("aria-label", "Copied");
+-      button._copyTimer = setTimeout(() => {
+-        const [html, title, label] = button._copyOriginal;
+-        button.innerHTML = html;
+-        button.title = title;
+-        if (label === null) button.removeAttribute("aria-label"); else button.setAttribute("aria-label", label);
+-        button.classList.remove("copied");
+-        button._copyOriginal = null;
+-      }, 1600);
+-      announce(said);
+-    } else toast(said);
+-  } catch {
++  let written = false;
++  if (navigator.clipboard?.writeText) {
++    try {
++      await navigator.clipboard.writeText(text);
++      written = true;
++    } catch {}                                    // refused, not absent — the textarea below still may copy
++  }
++  if (!written) {
++    const area = document.createElement("textarea");
++    area.value = text;
++    area.setAttribute("readonly", "");
++    area.style.position = "fixed";
++    area.style.top = "0";
++    area.style.left = "-9999px";
++    const active = document.activeElement;
++    document.body.appendChild(area);
++    area.select();
++    area.setSelectionRange(0, area.value.length);
++    try { written = document.execCommand("copy"); } catch { written = false; }
++    area.remove();
++    if (active instanceof HTMLElement) active.focus();
++  }
++  if (!written) {
+     toast("could not reach the clipboard");
++    return;
+   }
++  if (button) {
++    if (!button._copyOriginal) button._copyOriginal = [button.innerHTML, button.title,
++                                                      button.getAttribute("aria-label")];
++    clearTimeout(button._copyTimer);
++    button.replaceChildren(icon("check"));
++    button.classList.add("copied");
++    button.title = "Copied";
++    button.setAttribute("aria-label", "Copied");
++    button._copyTimer = setTimeout(() => {
++      const [html, title, label] = button._copyOriginal;
++      button.innerHTML = html;
++      button.title = title;
++      if (label === null) button.removeAttribute("aria-label"); else button.setAttribute("aria-label", label);
++      button.classList.remove("copied");
++      button._copyOriginal = null;
++    }, 1600);
++    announce(said);
++  } else toast(said);
+ }
+ 
+ const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`

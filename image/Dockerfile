@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house14" \
+      org.opencontainers.image.version="0.1.2-house15" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -46,6 +46,8 @@ COPY patches/ /tmp/house-patches/
 # `zzz-head-and-stop` is the same rule one step further out: it edits `reply()` and the block just
 # above `do_GET`, which no-web-token rewrites, so it has to sort after that patch AND after the
 # attachments one. Verified 2026-12-09 against the pinned wheel: all eight apply clean in glob order.
+# `clipboard-fallback` is the exception that proves the rule: it touches `web/app.js`, which NO other
+# patch touches, so its position in the order is free and it is named for what it does instead.
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -71,6 +73,8 @@ RUN set -eu; \
     grep -q 'self.head_only' "$SITE/server.py"; \
     grep -q 'def install_stop_handler' "$SITE/server.py"; \
     grep -q 'server.install_stop_handler(httpd)' "$SITE/cli.py"; \
+    grep -q 'document.execCommand("copy")' "$SITE/web/app.js"; \
+    grep -q 'navigator.clipboard?.writeText' "$SITE/web/app.js"; \
     ! grep -rq 'freehand_token' "$SITE"; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
