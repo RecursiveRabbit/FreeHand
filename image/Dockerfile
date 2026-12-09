@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house15" \
+      org.opencontainers.image.version="0.1.2-house16" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -79,6 +79,41 @@ RUN set -eu; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
     ! grep -rq 'carries no sign-in' "$SITE"
+
+# THE RESIDENT'S OWN TOOLS (Evans, 2026-12-09, on #1014: "if she has a good idea, feel free to roll it
+# out to the base image"; written up by @dova as #1016). Everything above is what the BUILD needs;
+# everything here is what a RESIDENT needs once they are living in the pod. Without it a resident pod
+# starts with no `ps` and no `top` (Lark read /proc by hand), no `cron`, and no way to run anything at
+# boot — and each of those was asked for in turn, one ticket at a time.
+#
+# It has to be built in and not installed at runtime: /etc and /usr are OUTSIDE the home volume, so a
+# live `apt-get install` is gone at the next recreate. `procps` is ps/top, `ripgrep` is `rg`.
+#
+# This sits LAST on purpose — after the wheel and the house patches — so that adding a tool later does
+# not invalidate the expensive layers above it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      sudo cron procps jq rsync ripgrep tmux less tree sqlite3 \
+ && rm -rf /var/lib/apt/lists/* && apt-get clean
+
+# THE SUDO SHAPE, and not the identity. In a rootless pod (--userns=keep-id) "root" inside is a mapped
+# subuid: it is not root on the host and it is not the operator. Scoping the grant to apt-get would be
+# theatre, because every maintainer script runs as root anyway, so the grant is plain — and `visudo -c`
+# in the build is what keeps that honest.
+#
+# The BASE stays neutral about who the resident is: with RESIDENT empty there is no file and no grant,
+# and the image names nobody. A derived image passes --build-arg RESIDENT=<name> after creating that
+# user, or writes its own drop-in (Lark's min lane does the latter). Setting a name that is not a user
+# in this image FAILS the build rather than shipping a sudoers file for nobody.
+ARG RESIDENT=""
+RUN if [ -n "$RESIDENT" ]; then \
+      id -u "$RESIDENT" >/dev/null 2>&1 || { echo "RESIDENT=$RESIDENT is not a user in this image"; exit 1; }; \
+      printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$RESIDENT" > /etc/sudoers.d/"$RESIDENT"; \
+      chmod 0440 /etc/sudoers.d/"$RESIDENT"; \
+      visudo -c -f /etc/sudoers.d/"$RESIDENT"; \
+    else \
+      echo "RESIDENT unset: no sudo grant written, the base names no resident"; \
+    fi
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
