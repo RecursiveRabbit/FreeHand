@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house17" \
+      org.opencontainers.image.version="0.1.2-house18" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -116,6 +116,12 @@ RUN chmod 0755 /usr/local/bin/freehand-add-resident
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
+
+# Fail-closed on a broken boot hook is an OPERATOR decision, made at build time — a resident who could set
+# it on their own pod could switch on their own lockout, which is the thing the default exists to prevent.
+# Baked from an ARG into the environment so the entrypoint reads one input either way.
+ARG BOOT_STRICT=0
+ENV BOOT_STRICT=${BOOT_STRICT}
 RUN mkdir -p /freehand-home /work /opt/freehand
 COPY config.seed.json /opt/freehand/config.seed.json
 COPY entrypoint.sh /usr/local/bin/freehand-entrypoint
