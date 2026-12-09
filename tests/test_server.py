@@ -238,6 +238,9 @@ def test_the_token_surface_is_gone_from_the_source():
 
 
 def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tmp_path):
+    # This assertion had never run until 2026-12-09: `opener` was undefined, so the test died with a NameError on
+    # the line below and the SIGINT path it means to check was untested. It is the path the SIGTERM work copies,
+    # so the repair is named here — a diff cannot show that a passing test was never passing.
     import os
     import signal
     import subprocess
