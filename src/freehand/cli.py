@@ -21,6 +21,7 @@ PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
 SOURCE = "git+https://github.com/microsoft/FreeHand"     # where install.sh builds it from; not on PyPI yet
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
+DRAIN_S = 20.0                       # how long a stop may spend letting a running turn close, in total not per worker
 # `freehand login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
     "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),
@@ -855,15 +856,17 @@ def cmd_web(args: argparse.Namespace) -> int:
             import webbrowser
             webbrowser.open(url)
     try:
+        server.install_stop_handler(httpd)           # SIGTERM stops this the way Ctrl-C does
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         for c in list(hub.controllers.values()):     # stop what is running so every transcript is left closed
             c.interrupt()
+        deadline = time.monotonic() + DRAIN_S        # the stop's timeout is the operator's to set, not ours to overrun
         for c in list(hub.controllers.values()):
             if c.worker:
-                c.worker.join(15)
+                c.worker.join(max(0.0, deadline - time.monotonic()))
         httpd.server_close()
     return 0
 

@@ -255,13 +255,59 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
             assert name in html
             with urllib.request.urlopen(started["url"].rstrip("/") + "/" + name, timeout=20) as asset:
                 assert asset.status == 200 and asset.read()
-        with opener.open(started["url"].split("/?")[0] + "/api/state", timeout=20) as resp:
+        with urllib.request.urlopen(started["url"].split("/?")[0] + "/api/state", timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
         proc.send_signal(signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_a_stop_signal_stops_the_web_command_the_way_an_interrupt_does(tmp_path):
+    """The same server has to die the same way when it is told to stop by a supervisor.
+
+    In a container this process is PID 1, and PID 1 is given no default disposition: without a handler SIGTERM is
+    discarded, `podman stop` waits out its whole timeout, and the SIGKILL that follows cuts whatever was being
+    written with no receipt. Exit 0 on a signal, like Ctrl-C, or a fold is a kill wearing a fold's clothes.
+    """
+    import os
+    import signal
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ})
+    try:
+        started = json.loads(proc.stdout.readline())
+        with urllib.request.urlopen(started["url"], timeout=20) as page:        # it is really serving
+            assert page.status == 200
+        began = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(20) == 0
+        assert time.monotonic() - began < 20
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_head_answers_what_get_answers_and_sends_no_body(client):
+    """`curl -I` is what a monitor, a health check, or a hand reaches for, because HEAD should be cheap and
+    harmless. A 501 there is a fabricated red — at the far end a refused method and a broken door look alike."""
+    for path in ("/", "/api/state", "/app.js", "/no-such-route"):
+        head = urllib.request.Request(client.base + path, method="HEAD")
+        try:
+            with urllib.request.urlopen(head, timeout=20) as resp:
+                status, announced, sent = resp.status, resp.headers.get("Content-Length"), resp.read()
+        except urllib.error.HTTPError as exc:
+            status, announced, sent = exc.code, exc.headers.get("Content-Length"), exc.read()
+        try:
+            with urllib.request.urlopen(client.base + path, timeout=20) as resp:
+                get_status, get_announced, get_sent = resp.status, resp.headers.get("Content-Length"), resp.read()
+        except urllib.error.HTTPError as exc:
+            get_status, get_announced, get_sent = exc.code, exc.headers.get("Content-Length"), exc.read()
+        assert status == get_status, path
+        assert sent == b"", path                      # a HEAD sends no body
+        assert announced == get_announced, path       # and announces exactly what GET would send
+        assert int(get_announced or 0) == len(get_sent), path
 
 
 def test_a_model_that_another_api_serves_is_picked_through_the_gateway(tmp_path, client, monkeypatch):

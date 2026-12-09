@@ -23,6 +23,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -723,6 +724,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "freehand"
     protocol_version = "HTTP/1.1"
     hub: Hub
+    head_only = False                  # set by do_HEAD for the length of one request; `reply` reads it
 
     def log_message(self, *args: Any) -> None:     # the terminal that started the server stays quiet
         pass
@@ -750,6 +752,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
+        if self.head_only:                            # HEAD announces the length GET would send and sends none of it
+            return
         self.wfile.write(body)
 
     def json(self, payload: Any, status: int = 200) -> None:
@@ -774,6 +778,17 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     # ---- routes --------------------------------------------------------------------------------------------------- #
+    def do_HEAD(self) -> None:
+        """HEAD is GET with the body left off.
+
+        A monitor, a health check, or a hand with `curl -I` reaches for HEAD because it is cheap and should be
+        harmless. Without this the base class answers 501, and 501 is a server-error class: at the far end it is
+        indistinguishable from a broken door, so the pod manufactures a red while the door is fine. Delegated to
+        do_GET rather than reimplemented, so the status and the headers cannot drift away from what GET sends.
+        """
+        self.head_only = True
+        self.do_GET()
+
     def do_GET(self) -> None:
         self.hub.active = time.time()
         url = urllib.parse.urlsplit(self.path)
@@ -977,6 +992,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            if self.head_only:                        # answered and closed: there is no stream to hold open for a HEAD
+                return
             pending: list[dict[str, Any]] = [
                 {"type": "hello", "state": c.state(), "resumed": missed is not None, "seq": hello_seq},
                 *(missed or []),
@@ -1212,6 +1229,29 @@ def make_server(cwd: Path, port: int = 0, host: str = "127.0.0.1") -> tuple[Thre
 
     httpd.server_close = close_workbench
     return httpd, hub
+
+
+def install_stop_handler(httpd: ThreadingHTTPServer) -> None:
+    """Make SIGTERM stop the server the way Ctrl-C does.
+
+    A process that is PID 1 in its namespace is given no default disposition, so a server started as a
+    container's entrypoint is never terminated by SIGTERM: `podman stop` waits out its whole timeout and then
+    sends SIGKILL, and whatever was being written goes with it — a resident's in-flight turn ends with no
+    receipt and the fold is a kill wearing a fold's clothes. Installing the handler is the whole fix, because
+    the shutdown path that follows (interrupt the controllers, join the workers, close the server) already
+    exists and is already reached by Ctrl-C.
+
+    It lives here, once, rather than in each caller: the daemon path and the foreground path carried the same
+    shutdown code and only one of them installed this, which is how the same server behaved differently in a pod
+    than on a desktop.
+    """
+    def stop(*_args: Any) -> None:                    # shutdown() blocks if called from the serving thread
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, stop)
+    except (ValueError, OSError):                     # not the main thread; Ctrl-C still stops it
+        pass
 
 
 def local_url(httpd: ThreadingHTTPServer) -> str:
