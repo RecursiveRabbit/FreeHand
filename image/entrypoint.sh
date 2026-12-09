@@ -39,14 +39,34 @@ fi
 # the name THIS image guarantees — in the base $HOME is /root and the two only coincide in a derived
 # image whose home happens to sit under its own HOME.
 #
-# A hook that exists and fails stops the pod with a sentence rather than starting it half-configured:
-# whatever it was meant to put in place is not there, and a pod that looks up and is wrong is worse
-# than one that says it did not come up.
+# A hook that exists and FAILS is a warning by default, and the server starts anyway. The reason is not
+# kindness, it is repair: the resident's only route to fixing a broken hook is the pod itself, so a
+# fatal default turns a misconfiguration into a lockout — a wall, not a refusal. `BOOT_STRICT=1` opts
+# into the fatal behaviour for a resident whose hook really must succeed.
+#
+# The warning goes to stderr, which lands in the container log — and the resident is INSIDE the pod and
+# does not read that log. So a failure also leaves $FREEHAND_HOME/boot.failed beside the hook, saying
+# what failed and when, readable with `cat` from within the pod. The hook's own stderr is NOT captured:
+# it streams to the container log live, which is where an operator watching a start will see it, and
+# duplicating it into the note would mean buffering it and echoing it back. A run that succeeds deletes
+# the note, so a stale one cannot sit there and lie.
 if [ -x "$FREEHAND_HOME/boot.sh" ]; then
   echo "boot.sh: running $FREEHAND_HOME/boot.sh" >&2
-  if ! "$FREEHAND_HOME/boot.sh"; then
-    echo "boot.sh: failed — not starting the web server. Fix the hook and restart the pod." >&2
-    exit 1
+  if "$FREEHAND_HOME/boot.sh"; then
+    rm -f "$FREEHAND_HOME/boot.failed"
+  else
+    boot_rc=$?                                  # the hook's own status: this is why the else branch exists
+    if [ "${BOOT_STRICT:-0}" = "1" ]; then
+      echo "boot.sh: failed (exit $boot_rc) — BOOT_STRICT=1, so the web server is NOT started." >&2
+      exit 1
+    fi
+    echo "boot.sh: failed (exit $boot_rc) — starting the web server anyway, with whatever the hook did" >&2
+    echo "boot.sh: set BOOT_STRICT=1 to make a failed hook fatal. Details: $FREEHAND_HOME/boot.failed" >&2
+    {
+      echo "boot.sh failed with exit $boot_rc at $(date -Is 2>/dev/null || echo 'unknown time')"
+      echo "hook: $FREEHAND_HOME/boot.sh"
+      echo "the web server was started anyway; it was told nothing about this"
+    } > "$FREEHAND_HOME/boot.failed" 2>/dev/null || true
   fi
 fi
 
