@@ -32,4 +32,22 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
+# THE RESIDENT'S BOOT STEP (Evans 2026-12-09, ticket #1016). The home volume is the part of a pod that
+# survives a recreate; this is where a resident re-applies whatever they keep on it, so a new image
+# does not cost them their own overrides. Neutral: prints nothing when the file is absent, and runs as
+# whoever the container runs as. Addressed by FREEHAND_HOME rather than $HOME/.freehand because that is
+# the name THIS image guarantees — in the base $HOME is /root and the two only coincide in a derived
+# image whose home happens to sit under its own HOME.
+#
+# A hook that exists and fails stops the pod with a sentence rather than starting it half-configured:
+# whatever it was meant to put in place is not there, and a pod that looks up and is wrong is worse
+# than one that says it did not come up.
+if [ -x "$FREEHAND_HOME/boot.sh" ]; then
+  echo "boot.sh: running $FREEHAND_HOME/boot.sh" >&2
+  if ! "$FREEHAND_HOME/boot.sh"; then
+    echo "boot.sh: failed — not starting the web server. Fix the hook and restart the pod." >&2
+    exit 1
+  fi
+fi
+
 exec freehand web --no-open --port "$FREEHAND_WEB_PORT" --host "$FREEHAND_BIND"
