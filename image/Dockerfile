@@ -99,21 +99,20 @@ RUN apt-get update \
 # THE SUDO SHAPE, and not the identity. In a rootless pod (--userns=keep-id) "root" inside is a mapped
 # subuid: it is not root on the host and it is not the operator. Scoping the grant to apt-get would be
 # theatre, because every maintainer script runs as root anyway, so the grant is plain — and `visudo -c`
-# in the build is what keeps that honest.
+# is what keeps that honest.
 #
-# The BASE stays neutral about who the resident is: with RESIDENT empty there is no file and no grant,
-# and the image names nobody. A derived image passes --build-arg RESIDENT=<name> after creating that
-# user, or writes its own drop-in (Lark's min lane does the latter). Setting a name that is not a user
-# in this image FAILS the build rather than shipping a sudoers file for nobody.
-ARG RESIDENT=""
-RUN if [ -n "$RESIDENT" ]; then \
-      id -u "$RESIDENT" >/dev/null 2>&1 || { echo "RESIDENT=$RESIDENT is not a user in this image"; exit 1; }; \
-      printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$RESIDENT" > /etc/sudoers.d/"$RESIDENT"; \
-      chmod 0440 /etc/sudoers.d/"$RESIDENT"; \
-      visudo -c -f /etc/sudoers.d/"$RESIDENT"; \
-    else \
-      echo "RESIDENT unset: no sudo grant written, the base names no resident"; \
-    fi
+# THE BASE NAMES NOBODY. It ships the shape as a command, and a DERIVED image — the one that has a
+# resident — runs it once after creating the user:
+#
+#     RUN groupadd -g 2013 lark \
+#      && useradd -u 2012 -g 2013 -M -d /home/lark -s /bin/sh lark \
+#      && freehand-add-resident lark
+#
+# A build ARG here would not work and that is worth writing down: the base's layers are already built
+# by the time a derived Dockerfile sets anything, so an ARG on the base can only ever name a user the
+# base itself created — which is exactly what it must not do.
+COPY add-resident.sh /usr/local/bin/freehand-add-resident
+RUN chmod 0755 /usr/local/bin/freehand-add-resident
 
 # FreeHand's own home: settings, sessions, workspaces. A volume, never the host's home.
 ENV FREEHAND_HOME=/freehand-home
