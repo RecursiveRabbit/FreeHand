@@ -33,7 +33,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -127,30 +126,16 @@ def main() -> int:
         if sid:
             say(f"pinned session {sid}")
     if not sid:
-        # The listener no longer starts this before the server answers, so this loop should run once.
-        # It exists because the race is millisecond-wide and losing it is not a dropped message: the
-        # bridge dies, the CLI keeps listening, and the pod looks healthy with no inbox (measured
-        # 2026-12-10 on a fresh home). Retry only the connection-level failures — an HTTP error or a
-        # malformed answer will not improve with waiting, so those still fail at once.
-        deadline = time.monotonic() + float(os.environ.get("FREEHAND_OPEN_WAIT_S", "30"))
-        while True:
-            try:
-                sid = api("/api/sessions", {"no_project": True})["id"]
-                break
-            except urllib.error.HTTPError as exc:
-                say(f"could not open a session: HTTP {exc.code} {exc.read()[:400]!r}")
-                say("the bridge is exiting; the CLI keeps listening, so this pod now has no inbox")
-                return 1
-            except urllib.error.URLError as exc:
-                if time.monotonic() >= deadline:
-                    say(f"could not open a session: {exc}")
-                    say("the bridge is exiting; the CLI keeps listening, so this pod now has no inbox")
-                    return 1
-                time.sleep(0.25)
-            except (KeyError, ValueError) as exc:
-                say(f"could not open a session: {exc}")
-                say("the bridge is exiting; the CLI keeps listening, so this pod now has no inbox")
-                return 1
+        try:
+            sid = api("/api/sessions", {"no_project": True})["id"]
+        except urllib.error.HTTPError as exc:
+            say(f"could not open a session: HTTP {exc.code} {exc.read()[:400]!r}")
+            say("the bridge is exiting; the CLI keeps listening, so this pod now has no inbox")
+            return 1
+        except (urllib.error.URLError, KeyError, ValueError) as exc:
+            say(f"could not open a session: {exc}")
+            say("the bridge is exiting; the CLI keeps listening, so this pod now has no inbox")
+            return 1
         with open(SESSION_FILE, "w", encoding="utf-8") as fh:
             fh.write(sid + "\n")
         say(f"opened and pinned session {sid} in {SESSION_FILE}")

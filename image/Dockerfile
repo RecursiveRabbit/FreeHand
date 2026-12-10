@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house23" \
+      org.opencontainers.image.version="0.1.2-house24" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -158,7 +158,7 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # back here, REMOVE THE LAUNCHER'S FIRST — two gates is a double negative in the log and neither
 # one can be tested against the other.
 #
-# ONE WAIT STAYS AND IT IS NOT A GATE (house23, 2026-12-10): before the CLI is handed to the
+# ONE WAIT STAYS AND IT IS NOT A GATE (house24, 2026-12-10): before the CLI is handed to the
 # bridge, the listener waits — bounded by `FREEHAND_READY_WAIT_S` — for the server it just started
 # to answer its own `/api/ping` heartbeat. A parent waiting on its child over pod-local loopback is
 # not a claim about the pod's network, so it is not the road and not a second owner for #1028. It
@@ -167,8 +167,8 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # listening, and the pod sat with a live pid and no inbox. Measured on a fresh fixture volume.
 # --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
-ARG BRIDGE_SHA256=38ff9b36dd3a1c65375677cd0dcc1a8884b3a2a54c789989dac77cea2ffce668
-ARG LISTEN_SHA256=4d306d5611f0290ac52d5bd300c8ccbfc94e42f5fda818064562e8e1f7b8b817
+ARG BRIDGE_SHA256=b4532f20586741180dd635222319772adf26d440a755fcd96c7ca867ba8408eb
+ARG LISTEN_SHA256=f5f9d2eb2e3cd8dd6cbd5ad7232409033ea72b73d3199d0e2b04b2ae0f72c7ad
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen

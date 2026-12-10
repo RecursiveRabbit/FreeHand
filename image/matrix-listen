@@ -30,15 +30,23 @@
 #    like a healthy pid — so the sentence above used to be a claim this file could not keep. If the
 #    BRIDGE dies while the CLI lives, the pipeline is still running, `pipefail` has nothing to
 #    report yet, and the pod sits with a live pid, a live client and no bridge: every message after
-#    that is received and dropped. Two things are done about it below, and one is not:
-#      - the bridge retries its session open instead of dying on a millisecond-wide race, and
-#      - this file does not hand the CLI to the bridge until the server answers its own heartbeat.
-#    What is NOT done, and is named rather than solved: a bridge that dies for any other reason
-#    still leaves that state. Closing it properly means splitting the pipeline into two jobs and
-#    waiting on either, which is a restructure of the thing that makes a dead inbox a dead pod.
-#    It has not happened once outside the startup race, and it is not worth the restructure until
-#    it does — but the log line the bridge prints now says the pod has no inbox, so a reader does
-#    not have to infer it from a socket error.
+#    that is received and dropped.
+#
+#    ONE MECHANISM ANSWERS IT, and only one: THIS FILE DOES NOT HAND THE CLI TO THE BRIDGE UNTIL THE
+#    SERVER ANSWERS. The race is that a home with no pinned session makes the bridge's first act a
+#    `POST /api/sessions` against a socket that may not be bound yet; so the wait goes above the
+#    pipeline, where the dependency is, and the bridge is left exactly as house22 shipped it.
+#
+#    A RETRY LADDER IN THE BRIDGE WAS TRIED AND IS WITHDRAWN (house23). It worked, and the desk's
+#    ruling is one startup dependency, not two: with the wait in front the bridge's open is not a
+#    race any more, so a retry there would be a second owner of one condition — the same mistake
+#    house20 and house21 made about the road. If a session open is ever measured failing AFTER HTTP
+#    readiness, that is a different fault and a retry becomes the right answer to it.
+#
+#    What is NOT solved, and is named rather than papered over: a bridge that dies for any other
+#    reason still leaves that state. Closing it properly means splitting the pipeline into two jobs
+#    and waiting on either, which is a restructure of the thing that makes a dead inbox a dead pod.
+#    It has not happened once outside this startup race.
 #
 # The credentials file and the store live in the pod's own volume. The one-time login is NOT
 # automated here: whether that is a password or a token is the #105 contract's answer, and a login
