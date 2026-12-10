@@ -24,7 +24,21 @@
 # 3. SO THE PIPELINE IS THE POD'S MAIN PROCESS. A dead inbox is a dead pod with a non-zero code,
 #    which is what a supervisor can act on. The web server is a child: if IT dies, the inbox is
 #    still up and its next event prints `bridge: …: could not reach FreeHand`, which is loud in
-#    the log rather than silent. Two failures, two signals, neither of them a healthy pid.
+#    the log rather than silent.
+#
+#    AND THERE IS A THIRD STATE, measured 2026-12-10 on a fresh fixture volume, which DOES look
+#    like a healthy pid — so the sentence above used to be a claim this file could not keep. If the
+#    BRIDGE dies while the CLI lives, the pipeline is still running, `pipefail` has nothing to
+#    report yet, and the pod sits with a live pid, a live client and no bridge: every message after
+#    that is received and dropped. Two things are done about it below, and one is not:
+#      - the bridge retries its session open instead of dying on a millisecond-wide race, and
+#      - this file does not hand the CLI to the bridge until the server answers its own heartbeat.
+#    What is NOT done, and is named rather than solved: a bridge that dies for any other reason
+#    still leaves that state. Closing it properly means splitting the pipeline into two jobs and
+#    waiting on either, which is a restructure of the thing that makes a dead inbox a dead pod.
+#    It has not happened once outside the startup race, and it is not worth the restructure until
+#    it does — but the log line the bridge prints now says the pod has no inbox, so a reader does
+#    not have to infer it from a socket error.
 #
 # The credentials file and the store live in the pod's own volume. The one-time login is NOT
 # automated here: whether that is a password or a token is the #105 contract's answer, and a login
@@ -47,6 +61,26 @@ fi
 
 # The harness, exactly as the image's entrypoint starts it: loopback, no browser, its own token.
 freehand web --no-open --port "$FREEHAND_WEB_PORT" --host "$FREEHAND_BIND" >&2 &
+
+# Do not hand the CLI to the bridge until the server answers. This is NOT the road gate and it is
+# not a second readiness owner for #1028: that one belongs to the launcher and is about the pod's
+# network. This is one process waiting for its own child on its own loopback, and it asks with the
+# heartbeat the server already publishes for exactly this question — `/api/ping`, whose own comment
+# in server.py reads "desktop heartbeat and build replacement safety". Cheap (2 ms measured), needs
+# no credential (this server runs with no token), and needs no new dependency (curl is in the image).
+: "${FREEHAND_READY_WAIT_S:=30}"
+# Count wall-clock seconds, not loop ticks: a tick is `sleep 0.25` plus up to `-m 1` of curl, so a
+# tick-counted deadline can run five times its own number and stop being a deadline.
+ready_start=$SECONDS
+until curl -fs -m 1 -o /dev/null "http://127.0.0.1:$FREEHAND_WEB_PORT/api/ping"; do
+  if [ $(( SECONDS - ready_start )) -ge "$FREEHAND_READY_WAIT_S" ]; then
+    echo "matrix-listen: FreeHand did not answer /api/ping after ${FREEHAND_READY_WAIT_S}s — refusing to start an inbox with no server to hand turns to" >&2
+    kill %1 2>/dev/null || true
+    exit 5
+  fi
+  sleep 0.25
+done
+echo "matrix-listen: FreeHand answered /api/ping after $(( SECONDS - ready_start ))s — starting the inbox" >&2
 
 # stderr stays on the pod's own stderr (the log); only stdout is the event stream the bridge reads.
 matrix-commander --credentials "$CRED" --store "$STORE" --listen FOREVER --output JSON \

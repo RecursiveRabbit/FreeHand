@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house22" \
+      org.opencontainers.image.version="0.1.2-house23" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -157,10 +157,18 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # This file is the plain listener again: no wait, no poll, no default. If a gate is ever wanted
 # back here, REMOVE THE LAUNCHER'S FIRST — two gates is a double negative in the log and neither
 # one can be tested against the other.
+#
+# ONE WAIT STAYS AND IT IS NOT A GATE (house23, 2026-12-10): before the CLI is handed to the
+# bridge, the listener waits — bounded by `FREEHAND_READY_WAIT_S` — for the server it just started
+# to answer its own `/api/ping` heartbeat. A parent waiting on its child over pod-local loopback is
+# not a claim about the pod's network, so it is not the road and not a second owner for #1028. It
+# exists because a FRESH HOME with no pinned session made the bridge's first act a
+# `POST /api/sessions` against a socket that was not bound yet: the bridge died, the CLI kept
+# listening, and the pod sat with a live pid and no inbox. Measured on a fresh fixture volume.
 # --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
-ARG BRIDGE_SHA256=2a30916fe3bab723670fd21c7995cf7ce7b52f3c3ae969c983543391db4a6832
-ARG LISTEN_SHA256=d2f44c8b2f2f33188432addac32b4ced03dee71b49c077cf77934f4c2cb5e1b6
+ARG BRIDGE_SHA256=38ff9b36dd3a1c65375677cd0dcc1a8884b3a2a54c789989dac77cea2ffce668
+ARG LISTEN_SHA256=4d306d5611f0290ac52d5bd300c8ccbfc94e42f5fda818064562e8e1f7b8b817
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen
