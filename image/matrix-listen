@@ -30,23 +30,32 @@
 # automated here: whether that is a password or a token is the #105 contract's answer, and a login
 # guessed wrong once leaves a device and a token nobody meant to create.
 #
-# 4. A POD CAN BE STARTED BEFORE ITS ROAD EXISTS. The launcher creates the container, then attaches
-#    it to the plane; for the second or two in between this file runs on a container with no wg0,
-#    and the honest gate used to be a guessed `sleep 10` in the sheet. It is now a CONDITION WITH A
-#    DEADLINE (Taiga #106, measured both ways by @soro 2026-12-10 05:59): wait for the interface,
-#    bounded, and exit 4 rather than start an inbox with no road — a pod that looks healthy and
-#    serves nothing is the failure this whole file exists to prevent, so the code is non-zero and
-#    the reason is a sentence. Exit 3 is no credentials, exit 4 is no road; they are different
-#    faults and a log reader should not have to guess which one it has.
+# 4. A POD CAN BE STARTED BEFORE ITS ROAD EXISTS, AND THE FIRST GATE WAS WRONG IN A WAY THAT GOT
+#    MEASURED. The launcher creates the container, then attaches it to the plane; for the second or
+#    two in between this file runs on a container with no wg0, and the honest gate used to be a
+#    guessed `sleep 10` in the sheet. It is a CONDITION WITH A DEADLINE (Taiga #106/#1028), and the
+#    condition is TWO facts, not one:
 #
-#    WHAT THIS DOES NOT PROVE, because the difference matters and the failure was measured the same
-#    morning: `/sys/class/net/wg0` existing means the plane was CREATED. It says nothing about
-#    whether the Router gave this pod its own /32. At 05:45 on 2026-12-10 a leftover service sheet
-#    held the pod's address, the ghost peer got the route, the pod's listener connected out, and
-#    nothing came back — on a pod where wg0 was present from the first check. That fault is the
-#    Router's, named as #1027/#1028, and this wait does not detect it. Do not read exit 0 here as
-#    "the road works": it means "a wg0 existed within the deadline", which is all that a file with
-#    no `ip`, no `ss` and no `busybox` in its image can honestly test.
+#      - the interface exists (/sys/class/net), AND
+#      - a DEFAULT ROUTE runs through it (/proc/net/route, destination and mask both 00000000).
+#
+#    The first version tested the interface alone and that was not enough — measured against me at
+#    06:05 on 2026-12-10: an attach created `wg0` and failed before installing its default route, the
+#    gate saw the interface, passed, and started an inbox on a road that could not carry a packet.
+#    An interface is a road that has been DUG, not a road that is OPEN. `ip` and `ss` are absent from
+#    this image and `busybox` is absent, which is why both facts are read from /proc and /sys.
+#
+#    Exit 3 is no credentials, exit 4 is no road; different faults, different codes, so a log reader
+#    does not have to guess. Credentials are checked FIRST so a pod missing both answers the
+#    actionable fault in under a second instead of waiting out the road deadline.
+#
+#    WHAT THIS STILL DOES NOT PROVE, because the residue is somebody else's seam and should not be
+#    mistaken for cover: a default route through wg0 means THIS pod's side of the road is configured.
+#    It does not mean the far side will answer. On 2026-12-10 05:45 a leftover Router service sheet
+#    held the pod's address, a ghost peer got the /32, and the pod's listener connected out with
+#    nothing coming back — on a pod where `wg0` was up the whole time. That is allowed-ips and the
+#    Router's state, named as #1027, and no in-pod file can read it. Do not read exit 0 here as "the
+#    tunnel works": it means "an interface AND a default route existed within the deadline".
 set -euo pipefail
 
 : "${FREEHAND_HOME:=/freehand-home}"
@@ -66,15 +75,19 @@ fi
 # The road gate. Defaults are inline so a sheet needs no environment for the ordinary case.
 : "${COVE_ROAD_IFACE:=wg0}"
 : "${COVE_ROAD_WAIT_S:=30}"
+road_present() {
+  [ -e "/sys/class/net/$COVE_ROAD_IFACE" ] || return 1
+  awk -v i="$COVE_ROAD_IFACE" '$1 == i && $2 == "00000000" && $8 == "00000000" { f = 1 } END { exit !f }' /proc/net/route
+}
 waited=0
-until [ -e "/sys/class/net/$COVE_ROAD_IFACE" ]; do
+until road_present; do
   if [ "$waited" -ge $(( COVE_ROAD_WAIT_S * 5 )) ]; then
-    echo "matrix-listen: no $COVE_ROAD_IFACE after ${COVE_ROAD_WAIT_S}s — refusing to start an inbox with no road" >&2
+    echo "matrix-listen: no road on $COVE_ROAD_IFACE after ${COVE_ROAD_WAIT_S}s — refusing to start an inbox with no road" >&2
     exit 4
   fi
   waited=$(( waited + 1 )); sleep 0.2
 done
-echo "matrix-listen: $COVE_ROAD_IFACE present after $(( waited / 5 ))s — starting the inbox" >&2
+echo "matrix-listen: road present on $COVE_ROAD_IFACE after $(( waited / 5 ))s — starting the inbox" >&2
 
 # The harness, exactly as the image's entrypoint starts it: loopback, no browser, its own token.
 freehand web --no-open --port "$FREEHAND_WEB_PORT" --host "$FREEHAND_BIND" >&2 &
