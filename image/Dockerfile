@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house21" \
+      org.opencontainers.image.version="0.1.2-house22" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -149,9 +149,18 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # the client's own `--listen --output JSON` stream, one long-lived process, no bus, no daemon.
 # Measured by @soro in `localhost/cove-freehand:106-matrix` with `--network none`.
 # --------------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------------------------------
+# THE READINESS GATE IS NOT IN THIS IMAGE, ON PURPOSE. Taiga #1028: the launcher owns it (@dova
+# `7731fa7` — a launcher-owned wrapper that requires wg0 AND a default route, then `exec`s the real
+# command so PID 1 becomes the listener). #106/#1028 carried two gate versions here in one hour
+# (house20 interface-only, house21 interface+default route) and the desk ruled ONE OWNER, not two.
+# This file is the plain listener again: no wait, no poll, no default. If a gate is ever wanted
+# back here, REMOVE THE LAUNCHER'S FIRST — two gates is a double negative in the log and neither
+# one can be tested against the other.
+# --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
 ARG BRIDGE_SHA256=2a30916fe3bab723670fd21c7995cf7ce7b52f3c3ae969c983543391db4a6832
-ARG LISTEN_SHA256=595d72ef4d15b24eb7b8c441f884dd5cf0edf95aff21c2b2627e34c869e69218
+ARG LISTEN_SHA256=d2f44c8b2f2f33188432addac32b4ced03dee71b49c077cf77934f4c2cb5e1b6
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen
