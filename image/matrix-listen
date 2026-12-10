@@ -29,6 +29,24 @@
 # The credentials file and the store live in the pod's own volume. The one-time login is NOT
 # automated here: whether that is a password or a token is the #105 contract's answer, and a login
 # guessed wrong once leaves a device and a token nobody meant to create.
+#
+# 4. A POD CAN BE STARTED BEFORE ITS ROAD EXISTS. The launcher creates the container, then attaches
+#    it to the plane; for the second or two in between this file runs on a container with no wg0,
+#    and the honest gate used to be a guessed `sleep 10` in the sheet. It is now a CONDITION WITH A
+#    DEADLINE (Taiga #106, measured both ways by @soro 2026-12-10 05:59): wait for the interface,
+#    bounded, and exit 4 rather than start an inbox with no road — a pod that looks healthy and
+#    serves nothing is the failure this whole file exists to prevent, so the code is non-zero and
+#    the reason is a sentence. Exit 3 is no credentials, exit 4 is no road; they are different
+#    faults and a log reader should not have to guess which one it has.
+#
+#    WHAT THIS DOES NOT PROVE, because the difference matters and the failure was measured the same
+#    morning: `/sys/class/net/wg0` existing means the plane was CREATED. It says nothing about
+#    whether the Router gave this pod its own /32. At 05:45 on 2026-12-10 a leftover service sheet
+#    held the pod's address, the ghost peer got the route, the pod's listener connected out, and
+#    nothing came back — on a pod where wg0 was present from the first check. That fault is the
+#    Router's, named as #1027/#1028, and this wait does not detect it. Do not read exit 0 here as
+#    "the road works": it means "a wg0 existed within the deadline", which is all that a file with
+#    no `ip`, no `ss` and no `busybox` in its image can honestly test.
 set -euo pipefail
 
 : "${FREEHAND_HOME:=/freehand-home}"
@@ -44,6 +62,19 @@ if [ ! -f "$CRED" ]; then
   echo "matrix-listen: create it with the one-time login the #105 contract names, then start this again" >&2
   exit 3
 fi
+
+# The road gate. Defaults are inline so a sheet needs no environment for the ordinary case.
+: "${COVE_ROAD_IFACE:=wg0}"
+: "${COVE_ROAD_WAIT_S:=30}"
+waited=0
+until [ -e "/sys/class/net/$COVE_ROAD_IFACE" ]; do
+  if [ "$waited" -ge $(( COVE_ROAD_WAIT_S * 5 )) ]; then
+    echo "matrix-listen: no $COVE_ROAD_IFACE after ${COVE_ROAD_WAIT_S}s — refusing to start an inbox with no road" >&2
+    exit 4
+  fi
+  waited=$(( waited + 1 )); sleep 0.2
+done
+echo "matrix-listen: $COVE_ROAD_IFACE present after $(( waited / 5 ))s — starting the inbox" >&2
 
 # The harness, exactly as the image's entrypoint starts it: loopback, no browser, its own token.
 freehand web --no-open --port "$FREEHAND_WEB_PORT" --host "$FREEHAND_BIND" >&2 &

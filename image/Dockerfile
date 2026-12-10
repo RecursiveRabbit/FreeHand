@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house19" \
+      org.opencontainers.image.version="0.1.2-house20" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -151,7 +151,7 @@ ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
 # --------------------------------------------------------------------------------------------------
 ARG MATRIX=0
 ARG BRIDGE_SHA256=2a30916fe3bab723670fd21c7995cf7ce7b52f3c3ae969c983543391db4a6832
-ARG LISTEN_SHA256=d2f44c8b2f2f33188432addac32b4ced03dee71b49c077cf77934f4c2cb5e1b6
+ARG LISTEN_SHA256=d02924b229f163465b6ef857c0c65ddbc6ecc906b6c50a74ed7f3efff1159e40
 
 COPY freehand-matrix-bridge.py /opt/cove/freehand-matrix-bridge.py
 COPY matrix-listen /usr/local/bin/matrix-listen
