@@ -40,21 +40,29 @@ fi
 # image whose home happens to sit under its own HOME.
 #
 # A hook that exists and FAILS is a warning by default and the server starts anyway; a hook that HANGS
-# is the same lockout by another route (it would hold PID 1 and the door would never open, with no exit
-# code at all), so it is bounded. The reason is repair, not kindness: the resident's only route to
-# fixing a broken hook is the pod itself, so a fatal or an unbounded hook turns a misconfiguration into
-# a lockout — a wall, not a refusal. BOOT_STRICT=1 bakes fail-closed in at build time, for an operator
-# who genuinely wants it; a resident must not be able to switch on their own lockout.
+# is the same lockout by another route and the one with no exit code at all — it would hold PID 1 and
+# the door would never open while `podman ps` said Up — so it is bounded. The reason is repair, not
+# kindness: the resident's only route to fixing a broken hook is the pod itself, so a fatal or an
+# unbounded hook turns a misconfiguration into a lockout. BOOT_STRICT=1 bakes fail-closed in at build
+# time, for an operator who wants it; a resident must not be able to switch on their own lockout.
 #
 # Everything the hook said goes to $FREEHAND_HOME/boot.log AND its tail to the container log, because
 # the resident is inside the pod and cannot read `podman logs` — a warning they cannot see is not a
-# warning. A failure leaves $FREEHAND_HOME/boot.failed carrying the exit code; the NEXT start says so
-# once and runs the hook again, so a repaired script heals itself with no hand on the host.
+# warning. A failure leaves $FREEHAND_HOME/boot.failed holding FACTS ONLY (exit status, time, the hook's
+# path — no advice; advice belongs on stderr where a person who can see logs is looking). The NEXT start
+# says so once and runs the hook again, so a repaired script heals itself with no hand on the host.
+# Reading that marker must never be able to stop the pod: an unreadable one is reported and the run
+# continues, same rule as writing it.
 BOOT_TIMEOUT_S=60
 if [ -x "$FREEHAND_HOME/boot.sh" ]; then
   if [ -f "$FREEHAND_HOME/boot.failed" ]; then
-    echo "boot.sh: the previous run FAILED ($(cat "$FREEHAND_HOME/boot.failed" 2>/dev/null)) — running it again now" >&2
-    rm -f "$FREEHAND_HOME/boot.failed"          # said once; a fresh failure below writes a fresh one
+    if previous="$(cat "$FREEHAND_HOME/boot.failed" 2>/dev/null)"; then
+      echo "boot.sh: the previous run FAILED — ${previous:-the marker was empty}" >&2
+    else
+      echo "boot.sh: a marker from a previous run exists at $FREEHAND_HOME/boot.failed and could not be read" >&2
+    fi
+    echo "boot.sh: running the hook again now" >&2
+    rm -f "$FREEHAND_HOME/boot.failed" 2>/dev/null || true   # said once; a fresh failure re-marks it
   fi
   echo "boot.sh: running $FREEHAND_HOME/boot.sh (limit ${BOOT_TIMEOUT_S}s)" >&2
   boot_rc=0
@@ -62,17 +70,20 @@ if [ -x "$FREEHAND_HOME/boot.sh" ]; then
   tail -n 20 "$FREEHAND_HOME/boot.log" 2>/dev/null || true      # to stdout, so `podman logs` has it
   if [ "$boot_rc" -ne 0 ]; then
     if [ "$boot_rc" -eq 124 ]; then
-      boot_what="timed out after ${BOOT_TIMEOUT_S}s"
+      boot_says="timed out after ${BOOT_TIMEOUT_S}s"
     else
-      boot_what="exited $boot_rc"
+      boot_says="exited $boot_rc"
     fi
-    printf '%s\n' "$boot_what" > "$FREEHAND_HOME/boot.failed" 2>/dev/null || true
+    {
+      printf 'exit %s at %s\n' "$boot_rc" "$(date -Is 2>/dev/null || echo unknown)"
+      printf 'hook: %s\n' "$FREEHAND_HOME/boot.sh"
+    } > "$FREEHAND_HOME/boot.failed" 2>/dev/null || echo "boot.sh: could not write $FREEHAND_HOME/boot.failed" >&2
     if [ "${BOOT_STRICT:-0}" = "1" ]; then
-      echo "boot.sh: $boot_what, and BOOT_STRICT=1 — the web server is NOT started. See $FREEHAND_HOME/boot.log" >&2
+      echo "boot.sh: $boot_says, and BOOT_STRICT=1 — the web server is NOT started. See $FREEHAND_HOME/boot.log" >&2
       exit 1
     fi
-    echo "boot.sh: $boot_what — starting the web server anyway, with whatever the hook managed" >&2
-    echo "boot.sh: the next start will report this once and retry. See $FREEHAND_HOME/boot.log" >&2
+    echo "boot.sh: $boot_says — starting the web server anyway, with whatever the hook managed" >&2
+    echo "boot.sh: the next start will report this once and retry. Details: $FREEHAND_HOME/boot.log" >&2
   fi
 fi
 
