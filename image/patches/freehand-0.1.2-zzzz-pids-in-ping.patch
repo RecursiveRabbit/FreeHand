@@ -1,0 +1,45 @@
+diff --git a/freehand/server.py b/freehand/server.py
+index 0988fb1..6473dec 100644
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -40,6 +40,30 @@ from freehand.html_preview import HTML_FILES, HTMLPreviews
+ from freehand.runtime import auth, providers
+ from freehand.runtime.agent import plan_signs
+ 
++def pids_budget() -> dict[str, Any]:
++    """The pod's pid budget, read from cgroup v2 (#1077).
++
++    A pod that runs out of pids cannot fork at all, and the failure does not arrive as "the pod is
++    full": it arrives as `EAGAIN` from an unrelated program -- "OS can't spawn worker thread" out of a
++    build, hours after the ceiling was reached. Nothing inside the pod could see it coming, because
++    nothing in the pod reaps orphans either, so the table only ever climbs. The health line carries
++    both numbers, and says so when the budget is nearly spent.
++    """
++    budget: dict[str, Any] = {}
++    for key in ("current", "max"):
++        try:
++            with open(f"/sys/fs/cgroup/pids.{key}", encoding="ascii") as fh:
++                raw = fh.read().strip()
++        except OSError:
++            budget[key] = None
++            continue
++        budget[key] = int(raw) if raw.isdigit() else raw
++    used, total = budget.get("current"), budget.get("max")
++    if isinstance(used, int) and isinstance(total, int) and total > 0:
++        budget["at_risk"] = used * 100 >= total * 95
++    return budget
++
++
+ WEB = Path(__file__).resolve().parent / "web"
+ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+@@ -838,7 +862,8 @@ class Handler(BaseHTTPRequestHandler):
+                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
+         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
+             self.json({"build": hub.build, "version": __version__,
+-                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
++                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid(),
++                       "pids": pids_budget()})
+         elif parts == ["api", "state"]:
+             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
+             every = [p for p in str(query.get("all") or "").split("\n") if p]

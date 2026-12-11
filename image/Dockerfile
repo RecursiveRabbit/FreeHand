@@ -16,13 +16,13 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house24" \
+      org.opencontainers.image.version="0.1.2-house25" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates patch openssh-client \
+ && apt-get install -y --no-install-recommends git curl ca-certificates patch openssh-client tini \
  && rm -rf /var/lib/apt/lists/*
 
 ARG FREEHAND_WHEEL_SHA256=27d416b6d0a4891d3da2b4cc60251c5f36835aa9df9c8417deb5699bde27101c
@@ -46,6 +46,9 @@ COPY patches/ /tmp/house-patches/
 # `zzz-head-and-stop` is the same rule one step further out: it edits `reply()` and the block just
 # above `do_GET`, which no-web-token rewrites, so it has to sort after that patch AND after the
 # attachments one. Verified 2026-12-09 against the pinned wheel: all eight apply clean in glob order.
+# `zzzz-pids-in-ping` sorts last of all for the same reason one step further on: it edits the ping
+# branch inside `get()`, which `zzz-head-and-stop` sits immediately above, and a name that sorts after
+# that one keeps the order obvious rather than lucky. (Ten patches as of house25, 2026-12-11.)
 # `clipboard-fallback` is the exception that proves the rule: it touches `web/app.js`, which NO other
 # patch touches, so its position in the order is free and it is named for what it does instead.
 RUN set -eu; \
@@ -56,6 +59,7 @@ RUN set -eu; \
       patch -p1 -t --no-backup-if-mismatch --dry-run -d "$TOP" < "$p"; \
       patch -p1 -t --no-backup-if-mismatch -d "$TOP" < "$p"; \
     done; \
+    grep -q 'pids_budget' "$SITE/server.py" || { echo 'HOUSE: the pids-in-ping patch did not apply' >&2; exit 1; }; \
     rm -rf /tmp/house-patches; \
     find "$SITE" -name '*.orig' -print -delete; \
     find "$SITE" -name '*.rej' -print -delete; \
@@ -128,7 +132,14 @@ COPY entrypoint.sh /usr/local/bin/freehand-entrypoint
 RUN chmod 0755 /usr/local/bin/freehand-entrypoint
 
 WORKDIR /work
-ENTRYPOINT ["/usr/local/bin/freehand-entrypoint"]
+# PID 1 MUST REAP (#1077). Nothing in freehand calls wait(), so every orphan that reparents to PID 1
+# becomes a zombie that lives as long as the pod: on lark's pod, 2,024 zombies out of a 2,048 pid budget,
+# dominated by `git` and `zig`, and the pod failed with EAGAIN from an unrelated build before anything
+# in its own view said so. `tini -g` is PID 1 now, and `-g` is the flag that matters: it makes tini a
+# SUBREAPER, so orphaned descendants reparent to it and are reaped, instead of escaping to a PID 1 that
+# never calls wait(). The entrypoint is still the process that seeds config and runs the boot hook, and
+# it still `exec`s the web server, so nothing about the run changes except who is above it.
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/freehand-entrypoint"]
 
 # --------------------------------------------------------------------------------------------------
 # OPTIONAL LANE: the Matrix client and its inbox (HOUSE, 2026-12-06; #100 and #106).
