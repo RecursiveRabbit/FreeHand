@@ -825,7 +825,10 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
-                                           "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
+                                           # the dev-preview frames whatever host the resident can reach from
+                                           # their own browser, and FreeHand's doors are not all loopback, so a
+                                           # loopback-only frame-src blocks the feature outright (#1100).
+                                           "frame-src 'self' blob: http: https:; "
                                            "frame-ancestors 'none'"})
             return
         try:
