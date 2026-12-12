@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house25" \
+      org.opencontainers.image.version="0.1.2-house26" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -49,6 +49,9 @@ COPY patches/ /tmp/house-patches/
 # `zzzz-pids-in-ping` sorts last of all for the same reason one step further on: it edits the ping
 # branch inside `get()`, which `zzz-head-and-stop` sits immediately above, and a name that sorts after
 # that one keeps the order obvious rather than lucky. (Ten patches as of house25, 2026-12-11.)
+# `zzzzz-preview-and-frame` is the eleventh and sorts past all of them for the same reason again: it edits
+# the CSP inside `do_GET`'s STATIC branch, a few lines under `reply()`. It also carries `web/workbench.js`,
+# which only `clipboard-fallback` has touched, so the pair cannot collide. (#1100, 2026-12-12.)
 # `clipboard-fallback` is the exception that proves the rule: it touches `web/app.js`, which NO other
 # patch touches, so its position in the order is free and it is named for what it does instead.
 RUN set -eu; \
@@ -60,6 +63,8 @@ RUN set -eu; \
       patch -p1 -t --no-backup-if-mismatch -d "$TOP" < "$p"; \
     done; \
     grep -q 'pids_budget' "$SITE/server.py" || { echo 'HOUSE: the pids-in-ping patch did not apply' >&2; exit 1; }; \
+    grep -q "this page's host. Example" "$SITE/web/workbench.js" || { echo 'HOUSE: the dev-preview host check did not change' >&2; exit 1; }; \
+    grep -q "frame-src 'self' blob: http: https:" "$SITE/server.py" || { echo 'HOUSE: the frame-src widening did not apply' >&2; exit 1; }; \
     rm -rf /tmp/house-patches; \
     find "$SITE" -name '*.orig' -print -delete; \
     find "$SITE" -name '*.rej' -print -delete; \

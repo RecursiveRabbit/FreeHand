@@ -1,0 +1,46 @@
+diff --git a/freehand/server.py b/freehand/server.py
+index 6473dec..35e9e78 100644
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -825,7 +825,10 @@ class Handler(BaseHTTPRequestHandler):
+                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
+                                            # site icons of web links in replies (md.js `webIcon`)
+                                            "https://www.google.com https://*.gstatic.com; "
+-                                           "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
++                                           # the dev-preview frames whatever host the resident can reach from
++                                           # their own browser, and FreeHand's doors are not all loopback, so a
++                                           # loopback-only frame-src blocks the feature outright (#1100).
++                                           "frame-src 'self' blob: http: https:; "
+                                            "frame-ancestors 'none'"})
+             return
+         try:
+diff --git a/freehand/web/workbench.js b/freehand/web/workbench.js
+index bc58ad3..49b74b9 100644
+--- a/freehand/web/workbench.js
++++ b/freehand/web/workbench.js
+@@ -735,12 +735,20 @@
+       const load = () => {
+         const typed = address.value.trim() || "localhost:3000";
+         const u = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
+-        if (!["http:", "https:"].includes(u.protocol) || !["127.0.0.1", "localhost"].includes(u.hostname)
+-          || !u.port || u.username || u.password || u.port === location.port) throw new Error("Use a different local "
+-            + "development port, not Freehand's own service. Example: http://localhost:3000");
++        // Any host the browser can reach, not only loopback: FreeHand is served through doors that are not
++        // this machine, and the dev server a resident wants to look at is behind that same door. What is
++        // still refused is the one pair that would disclose this app's cookie -- a preview on THIS PAGE'S
++        // host -- because cookies are scoped by host and not by port. (#1100)
++        if (!["http:", "https:"].includes(u.protocol) || !u.port || u.username || u.password
++          || u.port === location.port
++          || (u.hostname === location.hostname && !["127.0.0.1", "localhost"].includes(u.hostname)))
++          throw new Error("Use a URL with an explicit port that is not Freehand's own, on a host that is not "
++            + "this page's host. Example: http://localhost:3000 or http://10.0.0.72:3000");
+         address.value = typed;
+-        // Cookies are host-scoped, not port-scoped. Never disclose this app's cookie to a development server.
+-        u.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
++        // The two loopback spellings are one machine: point at the OTHER spelling so this app's cookie is not
++        // disclosed to the development server. A host that is not loopback is used exactly as typed.
++        if (["127.0.0.1", "localhost"].includes(u.hostname))
++          u.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+         frame.src = u.href;
+         saved[sid] = typed; keep("freehand.previewURLs", saved);
+         stage.replaceChildren(frame);
