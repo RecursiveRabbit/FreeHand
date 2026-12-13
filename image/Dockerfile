@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house26" \
+      org.opencontainers.image.version="0.1.2-house27" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -53,7 +53,12 @@ COPY patches/ /tmp/house-patches/
 # the CSP inside `do_GET`'s STATIC branch, a few lines under `reply()`. It also carries `web/workbench.js`,
 # which only `clipboard-fallback` has touched, so the pair cannot collide. (#1100, 2026-12-12.)
 # `clipboard-fallback` is the exception that proves the rule: it touches `web/app.js`, which NO other
-# patch touches, so its position in the order is free and it is named for what it does instead.
+# patch touched until 2026-12-13, so its position in the order is free and it is named for what it does.
+# `zzzzzz-copy-refusal` is the twelfth and the FIRST patch to share a file with another: it rewrites the
+# refusal text inside `copy()`, which `clipboard-fallback` itself rewrote, so it must sort after it — the
+# `zzzzzz` is for that alone. Its two greps are a pair: one wants the new sentence present, the other wants
+# the blamed one GONE, and the second could not pass on the pinned source, which still carries it. (#1013
+# sentence half, 2026-12-13.)
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -84,6 +89,8 @@ RUN set -eu; \
     grep -q 'server.install_stop_handler(httpd)' "$SITE/cli.py"; \
     grep -q 'document.execCommand("copy")' "$SITE/web/app.js"; \
     grep -q 'navigator.clipboard?.writeText' "$SITE/web/app.js"; \
+    grep -q 'the clipboard refused this page' "$SITE/web/app.js"; \
+    ! grep -q 'could not reach the clipboard' "$SITE/web/app.js"; \
     ! grep -rq 'freehand_token' "$SITE"; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
