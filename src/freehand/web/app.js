@@ -285,7 +285,9 @@ async function copy(text, said = "copied", button = null) {
     if (active instanceof HTMLElement) active.focus();
   }
   if (!written) {
-    toast("could not reach the clipboard");
+    // Both roads refused. Name the fact and the route, never the cause: a plain-http door has no
+    // clipboard object, an https one can still refuse (permission, a sandboxed frame) — true on both.
+    toast("could not copy — the clipboard refused this page; select the text and copy it by hand");
     return;
   }
   if (button) {
