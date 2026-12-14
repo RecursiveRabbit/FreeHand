@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house27" \
+      org.opencontainers.image.version="0.1.2-house28" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -59,6 +59,10 @@ COPY patches/ /tmp/house-patches/
 # `zzzzzz` is for that alone. Its two greps are a pair: one wants the new sentence present, the other wants
 # the blamed one GONE, and the second could not pass on the pinned source, which still carries it. (#1013
 # sentence half, 2026-12-13.)
+# `zzzzzz-static-revalidate` is the thirteenth and sorts after it by name; it touches `server.py`
+# (imports, STATIC, reply()) where `zzz-head-and-stop` and `zzzzz-preview-and-frame` already sit, so
+# sorting last is the safe order rather than luck. Both greps match nothing in the pinned source. (#1166,
+# royi's measurement; the DOM half of that ticket is still open.)
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -91,6 +95,8 @@ RUN set -eu; \
     grep -q 'navigator.clipboard?.writeText' "$SITE/web/app.js"; \
     grep -q 'the clipboard refused this page' "$SITE/web/app.js"; \
     ! grep -q 'could not reach the clipboard' "$SITE/web/app.js"; \
+    grep -q 'STATIC_ETAG' "$SITE/server.py"; \
+    grep -q 'If-None-Match' "$SITE/server.py"; \
     ! grep -rq 'freehand_token' "$SITE"; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
