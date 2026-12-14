@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import binascii
 import csv
+import hashlib
 import io
 import json
 import os
@@ -71,6 +72,11 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 # was started with, so an update on disk does not pair a new page with the old API until the server restarts
 STATIC = {"/" + ("" if p.name == "index.html" else p.name): (p.read_bytes(), TYPES[p.suffix])
           for p in sorted(WEB.iterdir()) if p.suffix in TYPES}
+# A strong validator per asset, computed once from the same bytes that are served (#1166): STATIC is
+# read at import, so an asset's bytes cannot change while this process lives. `no-store` on 654 KB of
+# unchanged JS/CSS made every reload re-download and re-parse all of it for nothing.
+STATIC_ETAG = {path: '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
+               for path, (body, _kind) in STATIC.items()}
 def themed(page: bytes) -> bytes:
     """The page with the chosen theme already on it: the opening animation and the first paint come before the
     script that asks for the settings, and would otherwise be in the system's colours."""
@@ -768,7 +774,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        # A caller that means to cache says so; the default must not appear twice on one response,
+        # because a duplicate Cache-Control is a header two readers can disagree about (#1166).
+        if "Cache-Control" not in (headers or {}):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if self.close_connection:                     # so the browser opens another for what it sends next
@@ -819,9 +828,10 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path in STATIC:
             data, kind = STATIC[url.path]
-            if url.path == "/":
+            theme_aware = url.path == "/"
+            if theme_aware:
                 data = themed(data)
-            self.reply(200, data, kind, {
+            static_headers: dict[str, str] = {
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: "
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
@@ -829,7 +839,23 @@ class Handler(BaseHTTPRequestHandler):
                                            # their own browser, and FreeHand's doors are not all loopback, so a
                                            # loopback-only frame-src blocks the feature outright (#1100).
                                            "frame-src 'self' blob: http: https:; "
-                                           "frame-ancestors 'none'"})
+                                           "frame-ancestors 'none'"}
+            if not theme_aware:
+                # Revalidate, do not re-download: the bytes cannot change while this process lives,
+                # so a matching If-None-Match is answered 304 with no body at all (#1166). `/` stays
+                # uncached because `themed()` rewrites it per user, and an HTML cache would cache
+                # somebody's theme.
+                etag = STATIC_ETAG.get(url.path)
+                if etag:
+                    static_headers["ETag"] = etag
+                    static_headers["Cache-Control"] = "no-cache"
+                    if self.headers.get("If-None-Match") == etag:
+                        self.send_response(304)
+                        for name, value in static_headers.items():
+                            self.send_header(name, value)
+                        self.end_headers()
+                        return
+            self.reply(200, data, kind, static_headers)
             return
         try:
             self.get(url.path, query)

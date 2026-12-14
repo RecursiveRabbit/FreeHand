@@ -228,6 +228,30 @@ def test_the_api_answers_anything_that_can_reach_it(client):
         assert "<title>Freehand</title>" in stale.read().decode()
 
 
+def test_a_static_asset_revalidates_instead_of_being_refetched(client):
+    """#1166: `no-store` on 654 KB of unchanged JS/CSS made every reload re-download and re-parse it.
+
+    STATIC is read once at import, so an asset's bytes cannot change while the process lives: a
+    strong validator plus `no-cache` is a revalidation, and a matching If-None-Match costs no body
+    at all. The root is exempt on purpose — `themed()` rewrites it per user, so caching it would
+    cache somebody's theme.
+    """
+    with urllib.request.urlopen(client.base + "/app.js", timeout=20) as resp:
+        assert resp.read()
+        etag = resp.headers["ETag"]
+        assert etag and etag.startswith('"') and resp.headers["Cache-Control"] == "no-cache"
+
+    conditional = urllib.request.Request(client.base + "/app.js", headers={"If-None-Match": etag})
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(conditional, timeout=20)
+    assert refused.value.code == 304
+    assert refused.value.read() == b""
+
+    with urllib.request.urlopen(client.base + "/", timeout=20) as page:
+        assert page.headers["Cache-Control"] == "no-store"
+        assert not page.headers.get("ETag")
+
+
 def test_the_token_surface_is_gone_from_the_source():
     """The acceptance is DELETION, and a grep is the only thing that can tell a later patch put it back. The
     Dockerfile carries the same three negatives; this is the one a test run can read."""
