@@ -70,6 +70,11 @@ COPY patches/ /tmp/house-patches/
 # the pinned source, which still carries both (`Eight images at most`, `only images and text files`), so
 # they measure the patch and not pre-existing text. (#176: Evans could not attach a zip from the web
 # composer; the server has taken arbitrary bytes since house13.)
+# A NEGATIVE GREP WRITTEN `! grep -q ...` CANNOT FAIL THIS BUILD: under `set -e` a pipeline beginning
+# with `!` is excluded from the exit-on-failure rule (POSIX; measured in dash 2026-12-14), so the guard
+# exits 0 whether or not the string is there. Every ABSENT check below is therefore an explicit
+# if/exit 1. (Found while adding #176's pair, which quoted the old refusal in a comment and did not
+# fail the build.)
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -101,17 +106,17 @@ RUN set -eu; \
     grep -q 'document.execCommand("copy")' "$SITE/web/app.js"; \
     grep -q 'navigator.clipboard?.writeText' "$SITE/web/app.js"; \
     grep -q 'the clipboard refused this page' "$SITE/web/app.js"; \
-    ! grep -q 'could not reach the clipboard' "$SITE/web/app.js"; \
+    if grep -q 'could not reach the clipboard' "$SITE/web/app.js"; then echo 'HOUSE: the blamed copy() sentence is back' >&2; exit 1; fi; \
     grep -q 'STATIC_ETAG' "$SITE/server.py"; \
     grep -q 'If-None-Match' "$SITE/server.py"; \
     grep -q 'MESSAGE_BYTES_MAX' "$SITE/web/app.js"; \
     grep -q 'image.file' "$SITE/web/app.js"; \
-    ! grep -q 'Eight images at most' "$SITE/web/app.js"; \
-    ! grep -q 'only images and text files' "$SITE/web/app.js"; \
-    ! grep -rq 'freehand_token' "$SITE"; \
-    ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
-    ! grep -rq 'own_origin' "$SITE"; \
-    ! grep -rq 'carries no sign-in' "$SITE"
+    if grep -q 'Eight images at most' "$SITE/web/app.js"; then echo 'HOUSE: the eight-image cap is back' >&2; exit 1; fi; \
+    if grep -q 'only images and text files go with a message here' "$SITE/web/app.js"; then echo 'HOUSE: the composer refuses files again' >&2; exit 1; fi; \
+    if grep -rq 'freehand_token' "$SITE"; then echo 'HOUSE: a web token came back' >&2; exit 1; fi; \
+    if grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; then echo 'HOUSE: the web token env came back' >&2; exit 1; fi; \
+    if grep -rq 'own_origin' "$SITE"; then echo 'HOUSE: own_origin came back' >&2; exit 1; fi; \
+    if grep -rq 'carries no sign-in' "$SITE"; then echo 'HOUSE: the sign-in refusal came back' >&2; exit 1; fi
 
 # THE RESIDENT'S OWN TOOLS (Evans, 2026-12-09, on #1014: "if she has a good idea, feel free to roll it
 # out to the base image"; written up by @dova as #1016). Everything above is what the BUILD needs;
