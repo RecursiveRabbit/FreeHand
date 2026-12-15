@@ -3269,7 +3269,7 @@ function keepDraft() {
   const key = draftKey(), had = hasDraft(key);
   if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
   if (input.value) drafts[key] = input.value; else delete drafts[key];
-  if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
+  if (view.images.length || pendingAttachments().some((r) => r.image || r.file)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
   else delete draftFiles[key];
@@ -3578,6 +3578,26 @@ function drawThumbs() {
     box.append(chip);
   });
   view.images.forEach((image, i) => {
+    if (image.file) {
+      // A file that is not a picture is a chip, not a broken thumbnail (#176).
+      const chip = el("span", "file");
+      chip.title = `${image.name} · ${fileSize(image.size || 0)} — sent as a file`;
+      const type = el("span", "attachment-type");
+      type.innerHTML = fileIcon(image.name);
+      chip.append(type, el("span", "", image.name), el("small", "sub", `File · ${fileSize(image.size || 0)}`));
+      const remove = el("button", "", "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Remove ${image.name}`);
+      remove.addEventListener("click", () => {
+        const [gone] = view.images.splice(i, 1);
+        if (gone?.url?.startsWith("blob:")) URL.revokeObjectURL(gone.url);
+        drawThumbs();
+        input.focus();
+      });
+      chip.append(remove);
+      box.append(chip);
+      return;
+    }
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
     preview.type = "button";
@@ -3681,6 +3701,17 @@ function insertPaths(paths) {
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
 const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+// HOUSE (#176): every attachment on one message shares a budget of ACTUAL file bytes. The message is one JSON
+// POST and base64 makes a file 4/3 as long on the wire, so this keeps the request under the server's 64 MB body
+// ceiling. It is not a type rule and not a per-file rule: the only limit is the request that has to fit.
+const MESSAGE_BYTES_MAX = 40_000_000;
+function attachedBytes() {
+  let n = 0;
+  for (const f of view.files) n += f.size || 0;
+  for (const image of view.images) n += image.size || 0;
+  for (const read of pendingAttachments()) n += read.size || 0;
+  return n;
+}
 function attach(files, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
@@ -3691,48 +3722,47 @@ function attach(files, asPaths = false) {
     if (path && asPaths) { paths.push(path); continue; }
     const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
     const text = !/^image\//.test(file.type) && isText(file);
-    if (!text && !image) {
-      if (path) {
-        if (texts.some((f) => f.path === path)) continue;
-        const attached = { name: file.name, size: file.size, path };
-        texts.push(attached);
-        if (desktop?.thumbnailFor) {
-          // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
-          const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
-            if (texts.includes(attached) && /^data:image\/png;base64,/.test(url || "")) {
-              attached.preview = url;
-              saveDrafts();
-            }
-            return url;
-          });
-          filePreviews.set(attached, preview);
-        }
-        continue;
+    if (!text && !image && path) {
+      if (texts.some((f) => f.path === path)) continue;
+      const attached = { name: file.name, size: file.size, path };
+      texts.push(attached);
+      if (desktop?.thumbnailFor) {
+        // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
+        const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
+          if (texts.includes(attached) && /^data:image\/png;base64,/.test(url || "")) {
+            attached.preview = url;
+            saveDrafts();
+          }
+          return url;
+        });
+        filePreviews.set(attached, preview);
       }
-      attachmentReads.push({ key, name: file.name, error: "Requires a local file path" });
-      toast(`${file.name}: only images and text files go with a message here. Put it in the project and mention `
-        + "it with @, or attach it as a local file in the desktop app");
       continue;
     }
-    const read = { key, name: file.name || "image", image };
+    // HOUSE (#176): a binary with no desktop path used to be refused here — "only images and text files go with a
+    // message here" — so a zip never left the page. It is now read exactly as an image is and travels in the same
+    // `images` array; the server keeps a non-image AS ITSELF under its own name and tells the model where it is.
+    // No type rule and no count rule: what is bounded is the message's total bytes.
+    const read = { key, name: file.name || (image ? "image" : "file"), image, file: !text && !image, size: file.size || 0 };
+    if (attachedBytes() + read.size > MESSAGE_BYTES_MAX) {
+      attachmentReads.push({ key, name: read.name, error: `Too large with the rest of this message · ${fileSize(MESSAGE_BYTES_MAX)} of files at most` });
+      continue;
+    }
     attachmentReads.push(read);
-    const limit = image ? 4e6 : TEXT_MAX;
-    if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
-    if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
-      read.error = "Eight images at most";
-      continue;
-    }
+    const limit = image ? 4e6 : text ? TEXT_MAX : 0;
+    if (limit && file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
     const promise = text ? file.text() : new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Could not read this image"));
+      reader.onerror = () => reject(new Error(image ? "Could not read this image" : "Could not read this file"));
       reader.readAsDataURL(file);
     });
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
       if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push({ name: read.name, size: file.size, data: data.split(",")[1], url: URL.createObjectURL(file) });
+      else images.push({ name: read.name, size: file.size, data: data.split(",")[1], url: URL.createObjectURL(file),
+                         ...(image ? {} : { file: true }) });
       draftFiles[key] = texts;
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
@@ -3938,7 +3968,8 @@ async function send(mode = "steer") {
   try {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
-    view.sentPics = images.length ? images.map((i) => i.url) : null;
+    const pictures = images.filter((i) => !i.file);        // a file is named in the message, not a picture
+    view.sentPics = pictures.length ? pictures.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);

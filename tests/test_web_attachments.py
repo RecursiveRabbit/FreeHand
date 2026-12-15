@@ -1,7 +1,9 @@
 """Native document drops stay out of the editable message; all model/desktop APIs are local fakes."""
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 
 import pytest
 
@@ -236,23 +238,79 @@ def test_failed_attachment_blocks_click_enter_and_queue_without_losing_draft(att
     assert 'bad.txt' not in sent
 
 
-def test_browser_office_document_stays_visible_as_failed_and_blocks_send(attachments):
+def test_browser_binary_file_attaches_without_a_desktop_path(attachments):
+    """#176: a binary with no local path was refused before any request was made — "only images and text
+    files go with a message here". It is attached as itself now and goes out in the array an image uses."""
     page, model = attachments
     page.eval("desktop.pathFor = () => ''; setInput('Read the document'); grow(); "
-              "attach([new File([new Uint8Array([80,75,3,4,0])], 'paper.docx', "
-              "{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})])")
-    page.wait_for("Boolean(document.querySelector('#thumbs .bad'))")
-    assert 'Requires a local file path' in page.eval("$('thumbs').textContent")
+              "attach([new File([new Uint8Array([80,75,3,4,0])], 'paper.zip', {type:'application/zip'})])")
+    page.wait_for("view.images.length === 1 && !pendingAttachments().length")
+    assert not page.eval("Boolean(document.querySelector('#thumbs .bad'))")
+    assert 'paper.zip' in page.eval("$('thumbs').textContent")
+    assert 'only images' not in page.eval("$('toasts').textContent")
+    assert page.eval("view.images[0].file === true && view.images[0].size === 5")
+    assert page.eval("document.querySelectorAll('#thumbs .file').length") == 1
     page.eval("send()")
-    assert page.eval("view.session") is None
-    assert page.eval("input.value") == 'Read the document'
-    assert not model.requests
-    # An error in another conversation must not block this draft.
+    page.wait_for("document.body.textContent.includes('Read the file reference.')")
+    sent = model.requests[0]["input"][0]["content"][0]["text"]
+    assert 'paper.zip' in sent and 'attached file(s), not inlined' in sent
+    assert '"input_image"' not in json.dumps(model.requests[0]["input"])
+
+
+def test_an_attachment_error_in_another_conversation_does_not_block_this_draft(attachments):
+    page, model = attachments
+    page.eval("setInput('Read the document'); grow()")
     page.eval("keepDraft(); view.session = 'other'; bringDraft(); "
               "attach([new File([new Uint8Array([0])], 'bad.txt', {type:'text/plain'})])")
     page.wait_for("Boolean(document.querySelector('#thumbs .bad'))")
     page.eval("keepDraft(); view.session = null; bringDraft()")
-    click(page, '#thumbs .bad button')
+    assert not page.eval("Boolean(document.querySelector('#thumbs .bad'))")
     page.eval("send()")
     page.wait_for("document.body.textContent.includes('Read the file reference.')")
     assert model.requests[0]["input"][0]["content"][0]["text"].endswith('Read the document')
+
+
+def test_composer_sends_a_zip_and_more_files_than_the_old_count_cap(tmp_path, isolated_home, page):
+    """#176 acceptance through the composer: a real ZIP and a batch above the old eight-file cap.
+
+    The file input behind the + button is the composer's own path; every file is then read back from
+    the session's disk and compared by name and bytes.
+    """
+    model = FakeResponses([[say("got them")]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        work = tmp_path / "send-me"
+        work.mkdir()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("inside.txt", "hello")
+            z.writestr("second.txt", "world")
+        (work / "report.zip").write_bytes(buf.getvalue())
+        binaries = ["report.zip"] + [f"blob-{i}.bin" for i in range(9)]     # ten: above the old cap of eight
+        for i, name in enumerate(binaries[1:]):
+            (work / name).write_bytes(bytes([i + 1]) * (12 + i))
+        texts = [f"note-{i}.txt" for i in range(2)]
+        for i, name in enumerate(texts):
+            (work / name).write_text(f"contents {i}\n")
+        names = binaries + texts
+        doc = page.call("DOM.getDocument")["root"]["nodeId"]
+        node = page.call("DOM.querySelector", {"nodeId": doc, "selector": "#file"})["nodeId"]
+        page.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(work / n) for n in names]})
+        page.wait_for(f"document.querySelectorAll('#thumbs .file').length === {len(names)}")
+        page.wait_for(f"view.images.length === {len(binaries)} && view.files.length === {len(texts)}"
+                      " && !pendingAttachments().length")
+        assert not page.eval("Boolean(document.querySelector('#thumbs .bad'))")
+        page.eval("setInput('here is the batch'); grow()")
+        page.eval("send()")
+        page.wait_for("document.body.innerText.includes('got them')")
+        sent = model.requests[0]["input"][0]["content"][0]["text"]
+        for name in names:
+            assert name in sent, name
+        assert '"input_image"' not in json.dumps(model.requests[0]["input"])
+        stored = sorted(tmp_path.rglob(".state/attachments/*"))
+        assert len(stored) == len(binaries), [p.name for p in stored]
+        by_name = {p.name.split("-", 1)[1]: p.read_bytes() for p in stored}
+        for name in binaries:
+            assert by_name[name] == (work / name).read_bytes(), name
+    finally:
+        e2e.stop(httpd, model)

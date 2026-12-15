@@ -40,7 +40,7 @@ def serve(tmp_path, url, page, before=None):
     session.set_trust(tmp_path, True)
     if before:
         page.call("Page.addScriptToEvaluateOnNewDocument", {"source": before})
-    page.navigate(server.address(httpd, hub))
+    page.navigate(server.local_url(httpd))
     page.wait_for("typeof view !== 'undefined' && Boolean(view.overview)"
                   " && Boolean(document.querySelector('#log .welcome'))"
                   " && [...document.querySelectorAll('#log .welcome img')].filter(i => i.checkVisibility())"
@@ -305,7 +305,7 @@ def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_pat
         page.wait_for(f"{pane}.textContent.includes('No MCP servers yet.')")
         page.eval("document.getElementById('dialog').close()")
 
-        base = server.address(httpd, hub).split("/?")[0]
+        base = server.local_url(httpd).rstrip("/")
         page.call("Browser.setPermission", {"permission": {"name": "notifications"}, "setting": "denied",
                                             "origin": base})
         page.eval("void openSettings('defaults')")
@@ -409,29 +409,34 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
 
 
-def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
+def test_text_files_go_with_a_message_and_other_files_go_as_themselves(tmp_path, isolated_home, page):
+    """#176: a binary the page cannot read as text used to be refused with "requires a local file path".
+
+    It is now attached as itself — a chip, not a broken thumbnail — and sent in the `images` array an image
+    travels in; the server keeps it under its own name and names its path to the model.
+    """
     srv = FakeResponses([[say("read it")]])
     notes = tmp_path / "notes.py"
     notes.write_text("print('```')\n")
-    pdf = tmp_path / "paper.pdf"
-    pdf.write_bytes(b"%PDF-1.4 binary")
+    pdf = tmp_path / "paper.zip"
+    pdf.write_bytes(b"PK\x03\x04 binary")
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         doc = page.call("DOM.getDocument")["root"]["nodeId"]
         node = page.call("DOM.querySelector", {"nodeId": doc, "selector": "#file"})["nodeId"]
         page.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(notes), str(pdf)]})
         page.wait_for("document.querySelectorAll('#thumbs .file').length === 2")
-        page.wait_for("$('toasts').textContent.includes('only images and text files')")
+        page.wait_for("view.images.length === 1 && !pendingAttachments().length")
+        assert not page.eval("Boolean(document.querySelector('#thumbs .bad'))")
+        assert page.eval("view.images[0].file === true && view.images[0].name === 'paper.zip'")
         send(page, "look at this")
-        page.wait_for("$('notice').textContent.includes('Remove or reattach')")
-        assert not srv.requests
-        assert page.eval("input.value") == "look at this"
-        page.eval("$('thumbs').querySelector('.bad button').click(); send()")
         page.wait_for("document.body.innerText.includes('read it')")
     finally:
         stop(httpd, srv)
     sent = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert sent.endswith("look at this\n\nnotes.py:\n````py\nprint('```')\n````")   # a fence longer than its own
+    assert "look at this\n\nnotes.py:\n````py\nprint('```')\n````" in sent   # a fence longer than its own
+    assert "paper.zip" in sent and "attached file(s), not inlined" in sent
+    assert '"input_image"' not in json.dumps(srv.requests[0]["input"])
 
 
 def test_older_desktop_bridges_show_file_cards_without_native_previews(tmp_path, isolated_home, page):
