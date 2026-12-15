@@ -16,7 +16,7 @@
 FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.title="freehand-pod" \
-      org.opencontainers.image.version="0.1.2-house28" \
+      org.opencontainers.image.version="0.1.2-house29" \
       org.opencontainers.image.source="https://github.com/microsoft/FreeHand" \
       org.opencontainers.image.revision="024c3fa41d5a5ea46b91c17c9b777a5a645e5fc0" \
       org.opencontainers.image.base.name="docker.io/library/python:3.12-slim"
@@ -63,6 +63,13 @@ COPY patches/ /tmp/house-patches/
 # (imports, STATIC, reply()) where `zzz-head-and-stop` and `zzzzz-preview-and-frame` already sit, so
 # sorting last is the safe order rather than luck. Both greps match nothing in the pinned source. (#1166,
 # royi's measurement; the DOM half of that ticket is still open.)
+# `zzzzzzz-binary-attachments` is the fourteenth and sorts last of all: it rewrites `attach()` in
+# `web/app.js`, which `clipboard-fallback` and `zzzzzz-copy-refusal` have already edited (copy(), near the
+# top of the same file). Its four greps are two pairs: the budget name and the file marker must be PRESENT,
+# and the two refusal strings the composer used to print must be ABSENT — the second pair cannot pass on
+# the pinned source, which still carries both (`Eight images at most`, `only images and text files`), so
+# they measure the patch and not pre-existing text. (#176: Evans could not attach a zip from the web
+# composer; the server has taken arbitrary bytes since house13.)
 RUN set -eu; \
     SITE=$(python3 -c 'import freehand,os;print(os.path.dirname(freehand.__file__))'); \
     TOP=$(dirname "$SITE"); \
@@ -97,6 +104,10 @@ RUN set -eu; \
     ! grep -q 'could not reach the clipboard' "$SITE/web/app.js"; \
     grep -q 'STATIC_ETAG' "$SITE/server.py"; \
     grep -q 'If-None-Match' "$SITE/server.py"; \
+    grep -q 'MESSAGE_BYTES_MAX' "$SITE/web/app.js"; \
+    grep -q 'image.file' "$SITE/web/app.js"; \
+    ! grep -q 'Eight images at most' "$SITE/web/app.js"; \
+    ! grep -q 'only images and text files' "$SITE/web/app.js"; \
     ! grep -rq 'freehand_token' "$SITE"; \
     ! grep -rq 'FREEHAND_WEB_TOKEN' "$SITE"; \
     ! grep -rq 'own_origin' "$SITE"; \
