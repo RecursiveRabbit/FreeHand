@@ -941,8 +941,33 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, f"{parts[2]}: {exc}") from None
             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
                                  for t in tools]})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "history":
+            # History pagination (#1232, carried from Lark's override): a session read stays small.
+            # ?limit (1..500) and ?before (an event index) return the page ending at `before`,
+            # stepped back to a user turn; `more` says whether older events remain.
+            c = hub.controller(parts[2])
+            events = history(c.dir)
+            try:
+                limit = int(query.get("limit") or 100)
+            except (TypeError, ValueError):
+                limit = 100
+            limit = max(1, min(limit, 500))
+            try:
+                before = int(query.get("before") or len(events))
+            except (TypeError, ValueError):
+                before = len(events)
+            before = max(0, min(before, len(events)))
+            start = max(0, before - limit)
+            stop = max(0, start - 300)
+            while start > stop and events[start].get("type") != "user":
+                start -= 1
+            self.json({"events": events[start:before], "before": start,
+                       "more": start > 0, "total": len(events)})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
+            if query.get("state_only") in ("1", "true"):
+                self.json({"state": c.state()})
+                return
             self.json({"state": c.state(), "history": history(c.dir)})
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
             if not PICTURE.fullmatch(parts[4]):

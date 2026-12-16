@@ -441,6 +441,41 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         srv.close()
 
 
+def test_history_pages_at_a_user_turn_and_state_only_skips_the_history(tmp_path, client):
+    """#1232 (from Lark's override): /api/sessions/<id>/history?limit&before returns one page
+    ending at a user turn, and ?state_only=1 answers the state without the journal."""
+    srv = FakeResponses([[call("bash", 1, command="echo one > a.txt && cat a.txt")], [say("First.")],
+                         [call("bash", 1, command="echo two > b.txt && cat b.txt")], [say("Second.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        status, made = client.request("/api/sessions", {})
+        assert status == 200
+        sid, seen = made["id"], []
+        client.events(sid, seen)
+        for text, want in (("one", 1), ("two", 2)):
+            assert client.request(f"/api/sessions/{sid}/message", {"text": text}) == (200, {"result": "started"})
+            wait_until(lambda: sum(1 for e in seen if e["type"] == "idle") >= want, what="the turn to end")
+    finally:
+        srv.close()
+
+    status, data = client.request(f"/api/sessions/{sid}/history?limit=2")
+    assert status == 200 and data["total"] == 8
+    assert data["more"] is True and data["before"] == 4
+    assert [e["type"] for e in data["events"]] == ["user", "tool", "assistant", "changes"]
+    assert data["events"][0]["text"] == "two"
+    status, older = client.request(f"/api/sessions/{sid}/history?limit=2&before={data['before']}")
+    assert older["more"] is False and older["before"] == 0
+    assert [e["type"] for e in older["events"]] == ["user", "tool", "assistant", "changes"]
+    assert older["events"][0]["text"] == "one"
+    # the state read can leave the journal out: ?state_only=1
+    status, state = client.request(f"/api/sessions/{sid}?state_only=1")
+    assert status == 200 and "history" not in state and state["state"]["model"]
+    # the whole history is still what one read returns when the page params are absent
+    status, whole = client.request(f"/api/sessions/{sid}")
+    assert len(whole["history"]) == 8
+
+
 def test_a_message_carries_images_and_thinking_comes_back_with_the_history(project, monkeypatch):
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
                            "rkJggg==")

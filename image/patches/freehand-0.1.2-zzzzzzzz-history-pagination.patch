@@ -1,0 +1,136 @@
+diff --git a/freehand/server.py b/freehand/server.py
+index 010b4a0..e34eefa 100644
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -941,8 +941,33 @@ class Handler(BaseHTTPRequestHandler):
+                 raise ApiError(502, f"{parts[2]}: {exc}") from None
+             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
+                                  for t in tools]})
++        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "history":
++            # History pagination (#1232, carried from Lark's override): a session read stays small.
++            # ?limit (1..500) and ?before (an event index) return the page ending at `before`,
++            # stepped back to a user turn; `more` says whether older events remain.
++            c = hub.controller(parts[2])
++            events = history(c.dir)
++            try:
++                limit = int(query.get("limit") or 100)
++            except (TypeError, ValueError):
++                limit = 100
++            limit = max(1, min(limit, 500))
++            try:
++                before = int(query.get("before") or len(events))
++            except (TypeError, ValueError):
++                before = len(events)
++            before = max(0, min(before, len(events)))
++            start = max(0, before - limit)
++            stop = max(0, start - 300)
++            while start > stop and events[start].get("type") != "user":
++                start -= 1
++            self.json({"events": events[start:before], "before": start,
++                       "more": start > 0, "total": len(events)})
+         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
+             c = hub.controller(parts[2])
++            if query.get("state_only") in ("1", "true"):
++                self.json({"state": c.state()})
++                return
+             self.json({"state": c.state(), "history": history(c.dir)})
+         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
+             if not PICTURE.fullmatch(parts[4]):
+diff --git a/freehand/web/app.js b/freehand/web/app.js
+index a346d6b..ea45545 100644
+--- a/freehand/web/app.js
++++ b/freehand/web/app.js
+@@ -96,6 +96,7 @@ const recall = (key, fallback) => {
+   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+ };
+ const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
++const HISTORY_PAGE = 100;
+ view.folded = new Set(recall("folded", []));
+ view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
+ view.unfolded = new Set();                            // projects showing every session, not only the latest few
+@@ -1854,7 +1855,12 @@ function withLinks(node, text) {
+   return node;
+ }
+ 
+-function drawHistory(history, busy = false) {
++function drawHistory(history, busy = false, opts = {}) {
++  const { before = null, more = false, keepScroll = false } = opts || {};
++  const oldHeight = log.scrollHeight, oldTop = log.scrollTop;
++  view.history = history;
++  view.historyBefore = before;
++  view.historyMore = Boolean(more);
+   clearTimeout(view.retryTimer);
+   view.retry = null;
+   view.callNodes = new Set();
+@@ -1870,6 +1876,12 @@ function drawHistory(history, busy = false) {
+   setWorking(false);
+   log.replaceChildren();
+   if (!history.length) { log.append(welcome()); toBottom(); return; }
++  if (more) {
++    const older = el("button", "btn more-history", "Load older messages");
++    older.type = "button";
++    older.addEventListener("click", loadOlderHistory);
++    log.append(older);
++  }
+   const last = history[history.length - 1];
+   const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
+   view.replaying = true;
+@@ -1881,11 +1893,29 @@ function drawHistory(history, busy = false) {
+   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
+   if (busy) view.clock = Date.now();
+   toBottom();
++  if (keepScroll) log.scrollTop = log.scrollHeight - oldHeight + oldTop;
+   log.classList.add("arriving");
+   clearTimeout(view.arriving);
+   view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
+ }
+ 
++async function loadOlderHistory() {
++  if (!view.session || !view.historyMore || view.loadingOlder) return;
++  const id = view.session, before = view.historyBefore;
++  if (!Number.isInteger(before) || before <= 0) return;
++  view.loadingOlder = true;
++  try {
++    const page = await api(`/api/sessions/${id}/history?limit=${HISTORY_PAGE}&before=${before}`);
++    if (view.session !== id) return;
++    const combined = [...(page.events || []), ...(view.history || [])];
++    drawHistory(combined, atWork(view.state), { before: page.before, more: page.more, keepScroll: true });
++  } catch (err) {
++    notice(err.message);
++  } finally {
++    view.loadingOlder = false;
++  }
++}
++
+ // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
+ function renderMarkdown(node, text) {
+   const selected = getSelection();
+@@ -3331,7 +3361,7 @@ async function openSession(id, carry = false) {
+   const current = () => load === sessionLoad;
+   let data;
+   try {
+-    data = await api(`/api/sessions/${id}`);
++    data = await api(`/api/sessions/${id}?state_only=1`);
+   } catch (err) {
+     if (!current()) return false;
+     window.freehandSuggestions?.resume();
+@@ -3358,9 +3388,18 @@ async function openSession(id, carry = false) {
+   keep("freehand.lastSession", id);
+   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
+   setState(null);
+-  drawHistory(data.history, atWork(data.state));
+   setState(data.state);
++  drawHistory([], atWork(data.state));
+   window.freehandSuggestions?.resume();
++  let page = null;
++  try {
++    page = await api(`/api/sessions/${id}/history?limit=${HISTORY_PAGE}`);
++  } catch (err) {
++    if (!current()) return false;
++    notice(err.message);
++  }
++  if (!current()) return false;
++  if (page) drawHistory(page.events || [], atWork(data.state), { before: page.before, more: page.more });
+   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
+   if (typeof document === "undefined" || document.activeElement === focusStart
+     || document.activeElement === document.body) $("input").focus();
