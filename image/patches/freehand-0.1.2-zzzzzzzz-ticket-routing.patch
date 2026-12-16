@@ -1,5 +1,5 @@
 diff --git a/freehand/server.py b/freehand/server.py
-index e34eefa..e0a9bc5 100644
+index e34eefa..73f8a2f 100644
 --- a/freehand/server.py
 +++ b/freehand/server.py
 @@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,7 +33,7 @@ index e34eefa..e0a9bc5 100644
 +                        except Exception:
 +                            origin = None
 +                    if not origin:
-+                        nc = hub.create(c.cwd)
++                        nc = hub.create(hub.cwd)   # the Hub's launch folder (hub.location(data) can be None on no_project)
 +                        subject = tickets.subject_of(text)
 +                        title = (f"ticket #{ref}" + (f" — {subject[:120]}" if subject else ""))[:200]
 +                        session.set_title(nc.dir, title)

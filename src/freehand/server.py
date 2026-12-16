@@ -1251,7 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             origin = None
                     if not origin:
-                        nc = hub.create(c.cwd)
+                        nc = hub.create(hub.cwd)   # the Hub's launch folder (hub.location(data) can be None on no_project)
                         subject = tickets.subject_of(text)
                         title = (f"ticket #{ref}" + (f" — {subject[:120]}" if subject else ""))[:200]
                         session.set_title(nc.dir, title)
