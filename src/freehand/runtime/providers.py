@@ -50,6 +50,27 @@ COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
+def _live_baton(agent: Any) -> str:
+    """A live record read on EVERY request, ahead of the standing prompt (#1232).
+
+    Opt-in per installation: FREEHAND_LIVE_BATON names the file — no resident's path is
+    compiled in. A missing or empty file leaves the prompt untouched. The text is capped at
+    40,000 chars, the same cap the stock context block uses for AGENTS.md. The whole prefix
+    is invalidated when the file changes; that is expected (a baton changes about once a day).
+    """
+    path = (os.environ.get("FREEHAND_LIVE_BATON") or "").strip()
+    if not path:
+        return agent.prompt
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError:
+        return agent.prompt
+    if not text:
+        return agent.prompt
+    return text[:40000] + "\n\n" + agent.prompt
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
@@ -307,7 +328,7 @@ class Responses:
                  for it in self.sendable(agent.items)]
         effort = cfg.get("reasoning_effort") or "medium"
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
+            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": _live_baton(agent), "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
             "reasoning": {"effort": effort},
             "store": False, "include": ["reasoning.encrypted_content"],
@@ -902,7 +923,7 @@ class Chat:
         send_reasoning, fill_empty = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, agent.items)
         mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
-        messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": _live_baton(agent)}]
         for it in self.normalize_images(agent.items):
             role = it.get("role")
             if role == "assistant":
@@ -1382,7 +1403,7 @@ class Anthropic:
             system and (i + 1 == len(messages) or messages[i + 1].get("role") == "assistant")) else m
             for i, m in enumerate(messages)]
         params: dict[str, Any] = {
-            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
+            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": _live_baton(agent), "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
         if not old:

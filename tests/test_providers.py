@@ -709,3 +709,22 @@ def test_a_tool_result_that_is_already_a_string_goes_out_unchanged():
     agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
                             prompt="sys", items=items, tools=[])
     assert [m for m in chat.body(agent)["messages"] if m["role"] == "tool"] == items
+
+
+def test_a_live_baton_is_opt_in_by_env_and_read_on_every_request(tmp_path, monkeypatch):
+    """#1232: the per-request record is opt-in (`FREEHAND_LIVE_BATON`) and generic — no path of
+    anyone's is compiled in; a missing or empty file leaves the prompt untouched."""
+    class Agent:                                  # the only attribute _live_baton reads
+        prompt = "STANDING PROMPT"
+    monkeypatch.delenv("FREEHAND_LIVE_BATON", raising=False)
+    assert providers._live_baton(Agent()) == "STANDING PROMPT"          # opt-in: nothing by default
+    path = tmp_path / "BATON.md"
+    path.write_text("first record", encoding="utf-8")
+    monkeypatch.setenv("FREEHAND_LIVE_BATON", str(path))
+    assert providers._live_baton(Agent()) == "first record\n\nSTANDING PROMPT"
+    path.write_text("changed record", encoding="utf-8")                 # read again: every request
+    assert providers._live_baton(Agent()).startswith("changed record")
+    path.write_text("   ", encoding="utf-8")
+    assert providers._live_baton(Agent()) == "STANDING PROMPT"          # empty file → untouched
+    path.unlink()
+    assert providers._live_baton(Agent()) == "STANDING PROMPT"          # missing file → untouched
