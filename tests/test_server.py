@@ -441,6 +441,31 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         srv.close()
 
 
+def test_a_ticket_wake_routes_to_the_origin_session_and_binds_one_when_missing(tmp_path, client):
+    """#1232 (from Lark's override): a `ticket #<ref> (issue, project N / the-house)` message goes
+    to the session that filed that ticket; with no origin recorded a new session is opened."""
+    from freehand import tickets
+    srv = FakeResponses([[say("One.")], [say("Two.")], [say("Three.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        _, a = client.request("/api/sessions", {})
+        _, b = client.request("/api/sessions", {})
+        assert tickets.ref_of("ticket #7 (issue, project 1 / the-house) — x") == 7
+        assert tickets.ref_of("hello") is None
+        assert tickets.subject_of("ticket #7 (issue, project 1 / the-house) A subject") == "A subject"
+        tickets.record(issue=123, ref=7, session=a["id"], title="t", subject="s")
+        status, routed = client.request(f"/api/sessions/{b['id']}/message",
+                                        {"text": "ticket #7 (issue, project 1 / the-house) — @bomu hi"})
+        assert status == 200 and routed.get("routed_to") == a["id"]   # to the origin session
+        status, fresh = client.request(f"/api/sessions/{b['id']}/message",
+                                       {"text": "ticket #8 (issue, project 1 / the-house) — fresh one"})
+        assert status == 200 and fresh.get("routed_to") not in (None, a["id"], b["id"])
+        assert tickets.lookup(8)["session"] == fresh["routed_to"]   # the new session was recorded
+    finally:
+        srv.close()
+
+
 def test_history_pages_at_a_user_turn_and_state_only_skips_the_history(tmp_path, client):
     """#1232 (from Lark's override): /api/sessions/<id>/history?limit&before returns one page
     ending at a user turn, and ?state_only=1 answers the state without the journal."""

@@ -1,0 +1,132 @@
+diff --git a/freehand/server.py b/freehand/server.py
+index e34eefa..e0a9bc5 100644
+--- a/freehand/server.py
++++ b/freehand/server.py
+@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from pathlib import Path
+ from typing import Any
+ 
+-from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
++from freehand import __version__, connections, export, mcp, modelicons, session, tickets, ui, usercommands, workbench
+ from freehand.control import ControlError, Controller, history
+ from freehand.html_preview import HTML_FILES, HTMLPreviews
+ from freehand.runtime import auth, providers
+@@ -1235,8 +1235,31 @@ class Handler(BaseHTTPRequestHandler):
+                 mode = data.get("mode", "steer")
+                 if mode not in ("steer", "queue"):
+                     raise ApiError(400, "Message mode must be steer or queue.")
+-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
+-                                         images, mode=mode)}
++                text = hub.expand(c, str(data.get("text") or ""))
++                # Ticket-origin routing (#1232, carried from Lark's override): a house ticket wake
++                # (`ticket #<ref> (issue, project N / the-house)`) goes to the session that filed
++                # the ticket; with no origin recorded, a new session is opened for it.
++                ref = tickets.ref_of(text)
++                if ref is not None:
++                    origin = tickets.lookup(ref)
++                    target = parts[2]
++                    if origin and origin.get("session") and origin["session"] != target:
++                        try:
++                            oc = hub.controller(origin["session"])
++                            return {"result": oc.send(text, images, mode=mode),
++                                    "routed_to": origin["session"]}
++                        except Exception:
++                            origin = None
++                    if not origin:
++                        nc = hub.create(c.cwd)
++                        subject = tickets.subject_of(text)
++                        title = (f"ticket #{ref}" + (f" — {subject[:120]}" if subject else ""))[:200]
++                        session.set_title(nc.dir, title)
++                        tickets.record(ref=ref, session=nc.dir.name, title=title, subject=subject, source="outside")
++                        note = (f"[Outside request — ticket #{ref} has no originating session; "
++                                "this session was opened for it.]\n")
++                        return {"result": nc.send(note + text, images, mode=mode), "routed_to": nc.dir.name}
++                return {"result": c.send(text, images, mode=mode)}
+             if action == "shell":
+                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
+             if action == "revert-files":
+diff --git a/freehand/tickets.py b/freehand/tickets.py
+new file mode 100644
+index 0000000..5e71ac6
+--- /dev/null
++++ b/freehand/tickets.py
+@@ -0,0 +1,79 @@
++"""Ticket origin registry: which FreeHand session filed a Taiga ticket.
++
++Used by the web message endpoint to route a ticket wake (a `ticket #<ref> ...` message the-house delivers)
++to the session that filed it, and to bind a new session when a ticket has no origin.
++"""
++from __future__ import annotations
++
++import json
++import os
++import re
++import time
++from pathlib import Path
++
++from freehand.runtime import auth
++
++TICKET = re.compile(r"^\s*ticket #(\d+)\s+\(issue,\s*project\s+\d+\s*/\s*the-house\)", re.I)
++SUBJECT = re.compile(r"^\s*ticket #\d+\s+\([^)]*\)\s*(.*?)(?:\s+—\s+@\S+\s+replied|$)", re.S)
++
++
++def path() -> Path:
++    return auth.home() / "ticket-origins.json"
++
++
++def load() -> dict:
++    try:
++        d = json.loads(path().read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        d = {}
++    if not isinstance(d, dict):
++        d = {}
++    d.setdefault("by_ref", {})
++    d.setdefault("by_id", {})
++    return d
++
++
++def save(d: dict) -> None:
++    p = path()
++    p.parent.mkdir(parents=True, exist_ok=True)
++    tmp = p.with_suffix(".tmp")
++    tmp.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
++    os.replace(tmp, p)
++
++
++def record(*, issue=None, ref=None, session=None, title=None, subject=None, source="tool") -> dict | None:
++    if not ref and not issue:
++        return None
++    d = load()
++    key = str(ref) if ref else None
++    old = d["by_ref"].get(key, {}) if key else {}
++    rec = {
++        "issue": issue if issue is not None else old.get("issue"),
++        "ref": int(ref) if ref is not None else old.get("ref"),
++        "session": session or old.get("session"),
++        "title": title or old.get("title"),
++        "subject": subject or old.get("subject"),
++        "source": source,
++        "recorded": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
++    }
++    if key:
++        d["by_ref"][key] = rec
++    if rec.get("issue") is not None:
++        d["by_id"][str(rec["issue"])] = rec
++    save(d)
++    return rec
++
++
++def lookup(ref) -> dict | None:
++    d = load()
++    return d["by_ref"].get(str(ref)) or d["by_id"].get(str(ref))
++
++
++def ref_of(text: str) -> int | None:
++    m = TICKET.match(text or "")
++    return int(m.group(1)) if m else None
++
++
++def subject_of(text: str) -> str:
++    m = SUBJECT.match(text or "")
++    return ((m.group(1) or "").strip() if m else "")[:240]

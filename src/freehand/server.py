@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
+from freehand import __version__, connections, export, mcp, modelicons, session, tickets, ui, usercommands, workbench
 from freehand.control import ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -1235,8 +1235,31 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images, mode=mode)}
+                text = hub.expand(c, str(data.get("text") or ""))
+                # Ticket-origin routing (#1232, carried from Lark's override): a house ticket wake
+                # (`ticket #<ref> (issue, project N / the-house)`) goes to the session that filed
+                # the ticket; with no origin recorded, a new session is opened for it.
+                ref = tickets.ref_of(text)
+                if ref is not None:
+                    origin = tickets.lookup(ref)
+                    target = parts[2]
+                    if origin and origin.get("session") and origin["session"] != target:
+                        try:
+                            oc = hub.controller(origin["session"])
+                            return {"result": oc.send(text, images, mode=mode),
+                                    "routed_to": origin["session"]}
+                        except Exception:
+                            origin = None
+                    if not origin:
+                        nc = hub.create(c.cwd)
+                        subject = tickets.subject_of(text)
+                        title = (f"ticket #{ref}" + (f" — {subject[:120]}" if subject else ""))[:200]
+                        session.set_title(nc.dir, title)
+                        tickets.record(ref=ref, session=nc.dir.name, title=title, subject=subject, source="outside")
+                        note = (f"[Outside request — ticket #{ref} has no originating session; "
+                                "this session was opened for it.]\n")
+                        return {"result": nc.send(note + text, images, mode=mode), "routed_to": nc.dir.name}
+                return {"result": c.send(text, images, mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":
